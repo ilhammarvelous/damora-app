@@ -1,4 +1,4 @@
-import { DashboardIcon, MapPinIcon } from '@/lib/icons';
+import { DashboardIcon, MapPinIcon, ClockIcon } from '@/lib/icons';
 
 export const navigation = [
     {
@@ -6,8 +6,11 @@ export const navigation = [
         items: [{ title: 'Dashboard', href: '/', icon: DashboardIcon }],
     },
     {
-        label: 'Pengaturan',
+        label: 'Master',
         ownerOnly: true,
-        items: [{ title: 'Lokasi Kantor', href: '/lokasi-kantor', icon: MapPinIcon }],
+        items: [
+            { title: 'Lokasi Kantor', href: '/lokasi-kantor', icon: MapPinIcon },
+            { title: 'Shift Kerja', href: '/shift-kerja', icon: ClockIcon },
+        ],
     },
 ];

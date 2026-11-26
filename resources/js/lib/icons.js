@@ -8,4 +8,6 @@ export {
     Plus as PlusIcon,
     Power as PowerIcon,
     PowerOff as PowerOffIcon,
+    Clock as ClockIcon,
+    Moon as MoonIcon,
 } from 'lucide-react';

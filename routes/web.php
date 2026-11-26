@@ -1,6 +1,9 @@
 <?php
 
 use App\Http\Controllers\LocationController;
+use App\Http\Controllers\WorkScheduleController;
+use App\Http\Controllers\EmployeeController;
+use App\Http\Controllers\EmployeePhotoController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -28,4 +31,22 @@ Route::middleware('auth')->group(function () {
 
     Route::patch('lokasi-kantor/{location}/status', [LocationController::class, 'updateStatus'])
         ->name('locations.status');
+
+    Route::resource('shift-kerja', WorkScheduleController::class)
+        ->parameters(['shift-kerja' => 'workSchedule'])
+        ->names('work-schedules')
+        ->only(['index', 'store', 'update']);
+
+    Route::patch('shift-kerja/{workSchedule}/status', [WorkScheduleController::class, 'updateStatus'])
+        ->name('work-schedules.status');
+
+    Route::resource('karyawan', EmployeeController::class)
+        ->parameters(['karyawan' => 'employee'])
+        ->names('employees')
+        ->only(['index', 'store', 'update']);
+
+    Route::patch('karyawan/{employee}/status', [EmployeeController::class, 'updateStatus'])->name('employees.status');
+    Route::post('karyawan/{employee}/foto-wajah', [EmployeeController::class, 'replaceFace'])->name('employees.face');
+    Route::post('karyawan/{employee}/reset-kata-sandi', [EmployeeController::class, 'resetPassword'])->name('employees.password');
+    Route::get('karyawan/{employee}/foto', EmployeePhotoController::class)->name('employees.photo');
 });

@@ -63,6 +63,8 @@ class HandleInertiaRequests extends Middleware
             'flash' => fn () => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // Kata sandi sementara: hanya tampil sekali, sesudah itu hilang dari sesi
+                'credentials' => $request->session()->get('credentials'),
             ],
         ];
     }

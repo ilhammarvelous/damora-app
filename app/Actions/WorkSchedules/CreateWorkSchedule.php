@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Actions\WorkSchedules;
+
+use App\Enums\AuditAction;
+use App\Models\User;
+use App\Models\WorkSchedule;
+use App\Services\AuditLogger;
+use Illuminate\Support\Facades\DB;
+
+final class CreateWorkSchedule
+{
+    public function __construct(private readonly AuditLogger $audit) {}
+
+    /**
+     * @param  array<string, mixed>  $data  hasil validated()
+     */
+    public function execute(User $actor, array $data): WorkSchedule
+    {
+        return DB::transaction(function () use ($actor, $data) {
+            $schedule = new WorkSchedule();
+            $schedule->forceFill(WorkSchedule::attributesFromInput($data));
+            $schedule->forceFill([
+                'company_id' => $actor->company_id, // selalu dari pengguna yang login
+                'is_default' => false,
+                'is_active' => true,
+            ])->save();
+
+            $schedule->syncWorkDays($data['work_days']);
+
+            if ($data['is_default']) {
+                $schedule->makeDefault();
+            }
+
+            $this->audit->record($actor, AuditAction::CREATE, $schedule, new: $schedule->auditSnapshot());
+
+            return $schedule;
+        });
+    }
+}

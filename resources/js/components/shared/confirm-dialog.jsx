@@ -14,6 +14,7 @@ export function ConfirmDialog({
     onOpenChange,
     title,
     description,
+    error = '',
     confirmLabel = 'Ya, lanjutkan',
     cancelLabel = 'Batal',
     onConfirm,
@@ -27,6 +28,11 @@ export function ConfirmDialog({
                     <AlertDialogTitle>{title}</AlertDialogTitle>
                     <AlertDialogDescription>{description}</AlertDialogDescription>
                 </AlertDialogHeader>
+                {error && (
+                    <p role="alert" className="text-sm text-destructive">
+                        {error}
+                    </p>
+                )}
                 <AlertDialogFooter>
                     <Button variant="outline" disabled={processing} onClick={() => onOpenChange(false)}>
                         {cancelLabel}

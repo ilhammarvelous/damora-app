@@ -5,35 +5,30 @@ namespace App\Models;
 use App\Enums\AccountStatus;
 use App\Enums\EmployeeCategory;
 use App\Enums\FilePurpose;
-use Carbon\CarbonInterface;
+use App\Enums\UserRole;
+use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
+// company_id, user_id, status, dan seluruh kolom wajah sengaja tidak fillable: diisi lewat Action
 #[Fillable([
-    'company_id', 'user_id', 'employee_code', 'full_name', 'phone', 'email',
-    'job_title', 'category', 'start_date', 'end_date', 'status',
+    'employee_code', 'full_name', 'phone', 'email', 'job_title',
+    'category', 'start_date', 'end_date',
 ])]
-
 #[Hidden(['face_embedding'])]
-
 class Employee extends Model
 {
     use BelongsToCompany;
+
     // Masa simpan foto referensi lama setelah diganti atau dicabut
     public const FACE_RETENTION_MONTHS = 12;
-
-    // Sama dengan default di database, agar instans baru langsung punya status
-    protected $attributes = [
-        'status' => 'aktif',
-    ];
 
     /**
      * @return array<string, mixed>
@@ -47,13 +42,27 @@ class Employee extends Model
             'end_date' => 'date',
             'face_embedding' => 'encrypted:array',
             'face_enrolled_at' => 'datetime',
-            'face_consent_at' => 'datetime',
+            'face_consent_at' => 'datetime', // tidak dipakai saat ini, kolom dibiarkan kosong
         ];
     }
 
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('status', AccountStatus::ACTIVE);
+    }
+
+    /**
+     * Kolom untuk halaman daftar. Sengaja tanpa face_embedding agar data biometrik
+     * tidak ikut diambil dari database.
+     */
+    public function scopeListing(Builder $query): Builder
+    {
+        return $query->select([
+            'employees.id', 'employees.company_id', 'employees.user_id', 'employees.employee_code',
+            'employees.full_name', 'employees.phone', 'employees.email', 'employees.job_title',
+            'employees.category', 'employees.start_date', 'employees.end_date', 'employees.status',
+            'employees.face_photo_file_id', 'employees.face_enrolled_at',
+        ]);
     }
 
     public function isFieldSales(): bool
@@ -71,7 +80,7 @@ class Employee extends Model
     {
         return $this->status === AccountStatus::ACTIVE
             && $this->hasFaceReference()
-            && ($this->end_date === null || ! $this->end_date->isPast() || $this->end_date->isToday());
+            && ($this->end_date === null || ! $this->end_date->isBefore(today()));
     }
 
     /**
@@ -79,29 +88,34 @@ class Employee extends Model
      * (database menolak karyawan aktif tanpa referensi: employees_face_required_chk).
      * Panggil di dalam transaksi yang sama dengan pembuatan `users`, `files`, dan audit_logs.
      *
-     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $attributes  isian formulir (sesuai #[Fillable])
      * @param  float[]  $embedding
      */
     public static function createWithFace(
         array $attributes,
+        int $companyId,
+        User $account,
         File $photo,
         array $embedding,
         string $modelVersion,
         User $enrolledBy,
-        CarbonInterface $consentAt,
-        string $consentVersion,
     ): static {
+        if ((int) $account->company_id !== $companyId || $account->role !== UserRole::EMPLOYEE) {
+            throw new LogicException('Akun harus berperan karyawan dan milik perusahaan yang sama.');
+        }
+
         $employee = new static($attributes);
-        $employee->assertValidFacePhoto($photo, $attributes['company_id'] ?? null);
+        $employee->assertValidFacePhoto($photo, $companyId);
 
         $employee->forceFill([
+            'company_id' => $companyId,
+            'user_id' => $account->id,
+            'status' => AccountStatus::ACTIVE,
             'face_photo_file_id' => $photo->id,
             'face_embedding' => $embedding,
             'face_model_version' => $modelVersion,
             'face_enrolled_at' => now(),
             'face_enrolled_by' => $enrolledBy->id,
-            'face_consent_at' => $consentAt,
-            'face_consent_version' => $consentVersion,
         ])->save();
 
         return $employee;
@@ -112,17 +126,11 @@ class Employee extends Model
      *
      * @param  float[]  $embedding
      */
-    public function enrollFace(
-        File $photo,
-        array $embedding,
-        string $modelVersion,
-        User $enrolledBy,
-        CarbonInterface $consentAt,
-        string $consentVersion,
-    ): void {
+    public function enrollFace(File $photo, array $embedding, string $modelVersion, User $enrolledBy): void
+    {
         $this->assertValidFacePhoto($photo, $this->company_id);
 
-        DB::transaction(function () use ($photo, $embedding, $modelVersion, $enrolledBy, $consentAt, $consentVersion) {
+        DB::transaction(function () use ($photo, $embedding, $modelVersion, $enrolledBy) {
             $oldPhoto = $this->facePhoto;
 
             $this->forceFill([
@@ -131,8 +139,6 @@ class Employee extends Model
                 'face_model_version' => $modelVersion,
                 'face_enrolled_at' => now(),
                 'face_enrolled_by' => $enrolledBy->id,
-                'face_consent_at' => $consentAt,
-                'face_consent_version' => $consentVersion,
             ])->save();
 
             $oldPhoto?->scheduleRetention(now()->addMonths(self::FACE_RETENTION_MONTHS));
@@ -141,33 +147,26 @@ class Employee extends Model
     }
 
     /**
-     * Mencabut referensi wajah (karyawan keluar atau menarik persetujuan).
+     * Mencabut referensi wajah (karyawan keluar).
      * Karyawan harus sudah dinonaktifkan. Template wajah (embedding) dihapus saat ini juga,
      * sedangkan foto dijadwalkan terhapus sesuai retensi lewat proses terjadwal `files`.
      */
-    public function revokeFace(bool $withdrawConsent = false): void
+    public function revokeFace(): void
     {
         if ($this->status === AccountStatus::ACTIVE) {
             throw new LogicException('Karyawan aktif wajib punya referensi wajah. Nonaktifkan karyawan terlebih dahulu.');
         }
 
-        DB::transaction(function () use ($withdrawConsent) {
+        DB::transaction(function () {
             $oldPhoto = $this->facePhoto;
 
-            $attributes = [
+            $this->forceFill([
                 'face_photo_file_id' => null,
                 'face_embedding' => null,
                 'face_model_version' => null,
                 'face_enrolled_at' => null,
                 'face_enrolled_by' => null,
-            ];
-
-            if ($withdrawConsent) {
-                $attributes['face_consent_at'] = null;
-                $attributes['face_consent_version'] = null;
-            }
-
-            $this->forceFill($attributes)->save();
+            ])->save();
 
             $oldPhoto?->scheduleRetention(now()->addMonths(self::FACE_RETENTION_MONTHS));
             $this->unsetRelation('facePhoto');
