@@ -10,4 +10,13 @@ export {
     PowerOff as PowerOffIcon,
     Clock as ClockIcon,
     Moon as MoonIcon,
+    Camera as CameraIcon,
+    Check as CheckIcon,
+    Copy as CopyIcon,
+    Ellipsis as MoreIcon,
+    KeyRound as KeyIcon,
+    TriangleAlert as AlertIcon,
+    Users as UsersIcon,
+    CalendarDays as CalendarIcon,
+    Trash2 as TrashIcon,
 } from 'lucide-react';

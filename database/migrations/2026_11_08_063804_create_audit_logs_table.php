@@ -28,7 +28,7 @@ return new class extends Migration
             $table->index(['company_id', 'created_at']);
         });
 
-        DB::statement("ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_action_chk CHECK (action IN ('buat', 'ubah', 'setujui', 'tolak', 'finalisasi', 'nonaktifkan', 'aktifkan', 'absensi_ditolak', 'daftar_wajah', 'ganti_wajah', 'cabut_wajah', 'wajah_tidak_cocok'))");
+        DB::statement("ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_action_chk CHECK (action IN ('buat', 'ubah', 'hapus', 'setujui', 'tolak', 'finalisasi', 'nonaktifkan', 'aktifkan', 'absensi_ditolak', 'daftar_wajah', 'ganti_wajah', 'cabut_wajah', 'wajah_tidak_cocok'))");
     }
 
     /**

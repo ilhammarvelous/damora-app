@@ -40,6 +40,7 @@ class WorkScheduleController extends Controller
         return Inertia::render('work-schedules/index', [
             'schedules' => WorkScheduleResource::collection($schedules),
             'filters' => $request->only(['search', 'status']),
+            'hasDefault' => WorkSchedule::query()->where('is_default', true)->exists(),
         ]);
     }
 

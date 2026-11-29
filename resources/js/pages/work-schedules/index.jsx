@@ -14,7 +14,7 @@ import { useTableFilters } from '@/hooks/use-table-filters';
 import AppLayout from '@/layouts/app-layout';
 import { PlusIcon } from '@/lib/icons';
 
-export default function WorkSchedulesIndex({ schedules, filters }) {
+export default function WorkSchedulesIndex({ schedules, filters, hasDefault }) {
     const [values, setFilter] = useTableFilters(workScheduleRoutes.index, {
         search: filters.search ?? '',
         status: filters.status ?? 'semua',
@@ -73,6 +73,7 @@ export default function WorkSchedulesIndex({ schedules, filters }) {
                 open={form.open}
                 onOpenChange={(open) => setForm((current) => ({ ...current, open }))}
                 schedule={form.schedule}
+                hasDefault={hasDefault}
             />
 
             <WorkScheduleStatusDialog

@@ -44,10 +44,10 @@ class EmployeeTest extends TestCase
         ], $override);
     }
 
-    private function createOwner(Company $company, string $email = 'owner@a.test'): User
-    {
-        return $this->createUser($company, UserRole::OWNER, $email);
-    }
+    // private function createOwner(Company $company, string $email = 'owner@a.test'): User
+    // {
+    //     return $this->createUser($company, UserRole::OWNER, $email);
+    // }
 
     // Karyawan langsung lewat basis data (tanpa melewati formulir)
     private function createEmployee(Company $company, User $uploader, string $code, string $email, bool $withFace = true): Employee
@@ -511,7 +511,7 @@ class EmployeeTest extends TestCase
 
         $this->actingAs($ownerA)->get(route('employees.index'))
             ->assertInertia(fn (Assert $page) => $page
-                ->component('employees/index', false)
+                ->component('employees/index')
                 ->has('employees.data', 2)
                 ->where('employees.data.0.employee_code', 'K001')
                 ->where('employees.data.0.has_face', true)
@@ -526,5 +526,35 @@ class EmployeeTest extends TestCase
 
         $this->actingAs($ownerA)->get(route('employees.index', ['status' => 'nonaktif']))
             ->assertInertia(fn (Assert $page) => $page->has('employees.data', 0));
+    }
+
+    public function test_incomplete_or_malformed_emails_are_rejected(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+        $employee = $this->createEmployee($company, $owner, 'K001', 'ada@x.test');
+
+        $invalid = [
+            'budi@gmai', 'budi@', '@gmail.com', 'budi gmail.com', 'budi@gmail',
+            'budi@.com', 'budi@gmail..com', 'budi@gmail.c', 'budi@@gmail.com', 'budi@-gmail.com',
+        ];
+
+        foreach ($invalid as $email) {
+            $this->actingAs($owner)->post(route('employees.store'), $this->payload(['email' => $email]))
+                ->assertSessionHasErrors('email');
+
+            $this->actingAs($owner)->put(route('employees.update', $employee), $this->updatePayload($employee, ['email' => $email]))
+                ->assertSessionHasErrors('email');
+        }
+
+        $this->assertDatabaseCount('employees', 1);
+        $this->assertDatabaseHas('users', ['id' => $employee->user_id, 'email' => 'ada@x.test']);
+
+        // Email yang valid, termasuk subdomain, tanda plus, dan akhiran dua tingkat
+        $this->actingAs($owner)
+            ->post(route('employees.store'), $this->payload(['email' => 'Budi.Santoso+kantor@mail.perusahaan.co.id']))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('users', ['email' => 'budi.santoso+kantor@mail.perusahaan.co.id']);
     }
 }

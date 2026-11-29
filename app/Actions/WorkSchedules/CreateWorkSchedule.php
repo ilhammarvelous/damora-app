@@ -18,6 +18,12 @@ final class CreateWorkSchedule
     public function execute(User $actor, array $data): WorkSchedule
     {
         return DB::transaction(function () use ($actor, $data) {
+            // Perusahaan tanpa shift default: shift pertama otomatis menjadi default
+            $hasDefault = WorkSchedule::query()
+                ->where('company_id', $actor->company_id)
+                ->where('is_default', true)
+                ->exists();
+
             $schedule = new WorkSchedule();
             $schedule->forceFill(WorkSchedule::attributesFromInput($data));
             $schedule->forceFill([
@@ -28,7 +34,7 @@ final class CreateWorkSchedule
 
             $schedule->syncWorkDays($data['work_days']);
 
-            if ($data['is_default']) {
+            if ((bool) $data['is_default'] || ! $hasDefault) {
                 $schedule->makeDefault();
             }
 

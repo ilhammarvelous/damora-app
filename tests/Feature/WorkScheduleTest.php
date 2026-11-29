@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Enums\UserRole;
 use App\Models\Company;
+use App\Models\User;
+use App\Models\EmployeeGroup;
+use App\Models\ScheduleAssignment;
 use App\Models\WorkSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -230,8 +233,9 @@ class WorkScheduleTest extends TestCase
         $this->actingAs($owner)->post(route('work-schedules.store'), $this->payload())->assertRedirect();
         $schedule = WorkSchedule::where('name', 'Shift 1')->firstOrFail();
 
-        $this->actingAs($owner)->put(route('work-schedules.update', $schedule), $this->payload())->assertRedirect();
+        // $this->actingAs($owner)->put(route('work-schedules.update', $schedule), $this->payload())->assertRedirect();
 
+        $this->actingAs($owner)->put(route('work-schedules.update', $schedule), $this->payload(['is_default' => true]))->assertRedirect();
         $this->assertDatabaseMissing('audit_logs', ['entity_id' => $schedule->id, 'action' => 'ubah']);
     }
 
@@ -265,5 +269,84 @@ class WorkScheduleTest extends TestCase
                 ->where('schedules.data.0.name', 'Shift A')
                 ->where('schedules.data.0.clock_in_time', '08:00')
                 ->where('schedules.data.0.work_days', [1, 2, 3, 4, 5]));
+    }
+
+        public function test_first_shift_automatically_becomes_default(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+
+        $this->actingAs($owner)->post(route('work-schedules.store'), $this->payload(['name' => 'Shift 1', 'is_default' => false]))->assertRedirect();
+        $this->assertDatabaseHas('work_schedules', ['name' => 'Shift 1', 'is_default' => true]);
+
+        $this->actingAs($owner)->post(route('work-schedules.store'), $this->payload(['name' => 'Shift 2', 'is_default' => false]))->assertRedirect();
+        $this->assertDatabaseHas('work_schedules', ['name' => 'Shift 2', 'is_default' => false]);
+        $this->assertDatabaseHas('work_schedules', ['name' => 'Shift 1', 'is_default' => true]);
+    }
+
+    public function test_default_shift_cannot_be_turned_off_but_can_be_replaced(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+        $this->actingAs($owner)->post(route('work-schedules.store'), $this->payload(['name' => 'Shift 1']))->assertRedirect();
+        $this->actingAs($owner)->post(route('work-schedules.store'), $this->payload(['name' => 'Shift 2']))->assertRedirect();
+        $shift1 = WorkSchedule::where('name', 'Shift 1')->firstOrFail();
+        $shift2 = WorkSchedule::where('name', 'Shift 2')->firstOrFail();
+
+        $this->actingAs($owner)->put(route('work-schedules.update', $shift1), $this->payload(['name' => 'Shift 1', 'is_default' => false]))
+            ->assertSessionHasErrors('is_default');
+        $this->assertDatabaseHas('work_schedules', ['id' => $shift1->id, 'is_default' => true]);
+
+        $this->actingAs($owner)->put(route('work-schedules.update', $shift2), $this->payload(['name' => 'Shift 2', 'is_default' => true]))
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('work_schedules', ['id' => $shift2->id, 'is_default' => true]);
+        $this->assertDatabaseHas('work_schedules', ['id' => $shift1->id, 'is_default' => false]);
+    }
+
+    public function test_shift_in_use_cannot_be_deactivated_but_ended_use_is_allowed(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+        $schedule = $this->createSchedule($company, 'Shift Dipakai');
+
+        $group = new EmployeeGroup();
+        $group->forceFill(['company_id' => $company->id, 'name' => 'Gudang'])->save();
+
+        $assignment = new ScheduleAssignment();
+        $assignment->forceFill([
+            'company_id' => $company->id, 'schedule_id' => $schedule->id, 'group_id' => $group->id,
+            'effective_from' => '2020-01-01', 'effective_until' => null,
+        ])->save();
+
+        $this->actingAs($owner)->patch(route('work-schedules.status', $schedule), ['is_active' => false])
+            ->assertSessionHasErrors('is_active');
+        $this->assertDatabaseHas('work_schedules', ['id' => $schedule->id, 'is_active' => true]);
+
+        // Penerapan sudah berakhir di masa lalu: shift boleh dinonaktifkan
+        $assignment->forceFill(['effective_until' => '2020-12-31'])->save();
+
+        $this->actingAs($owner)->patch(route('work-schedules.status', $schedule), ['is_active' => false])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('work_schedules', ['id' => $schedule->id, 'is_active' => false]);
+    }
+
+    public function test_shift_in_future_roster_cannot_be_deactivated(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+        $schedule = $this->createSchedule($company, 'Shift Roster');
+        $account = $this->createUser($company, UserRole::EMPLOYEE, 'k1@x.test');
+
+        $employeeId = DB::table('employees')->insertGetId([
+            'company_id' => $company->id, 'user_id' => $account->id, 'employee_code' => 'K001',
+            'full_name' => 'Karyawan Uji', 'category' => 'staf_kantor', 'start_date' => '2020-01-01', 'status' => 'nonaktif',
+        ]);
+        DB::table('shift_rosters')->insert([
+            'company_id' => $company->id, 'employee_id' => $employeeId, 'schedule_id' => $schedule->id,
+            'work_date' => now('Asia/Jakarta')->addDays(3)->toDateString(), 'created_by' => $owner->id,
+        ]);
+
+        $this->actingAs($owner)->patch(route('work-schedules.status', $schedule), ['is_active' => false])
+            ->assertSessionHasErrors('is_active');
+        $this->assertDatabaseHas('work_schedules', ['id' => $schedule->id, 'is_active' => true]);
     }
 }

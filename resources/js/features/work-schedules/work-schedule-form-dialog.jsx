@@ -24,7 +24,7 @@ import {
 import { workScheduleRoutes } from '@/features/work-schedules/routes';
 import { SpinnerIcon } from '@/lib/icons';
 
-const blankForm = () => ({
+const blankForm = (hasDefault) => ({
     name: '',
     shift_code: '',
     clock_in_time: '07:00',
@@ -34,7 +34,7 @@ const blankForm = () => ({
     late_tolerance_minutes: 0,
     clock_in_opens_minutes_before: 60,
     work_days: DEFAULT_WORK_DAYS,
-    is_default: false,
+    is_default: !hasDefault,
 });
 
 const formFrom = (schedule) => ({
@@ -50,16 +50,19 @@ const formFrom = (schedule) => ({
     is_default: schedule.is_default,
 });
 
-export function WorkScheduleFormDialog({ open, onOpenChange, schedule = null }) {
+export function WorkScheduleFormDialog({ open, onOpenChange, schedule = null, hasDefault }) {
     const isEdit = schedule !== null;
-    const form = useForm(blankForm());
+    const form = useForm(blankForm(hasDefault));
+
+    // saklar default dikunci: shift default tidak bisa dimatikan, dan shift pertama selalu default
+    const lockDefault = isEdit ? schedule.is_default : !hasDefault;
 
     // Setiap dialog dibuka: isi ulang data dan bersihkan galat sebelumnya
     useEffect(() => {
         if (!open) return;
 
         form.clearErrors();
-        form.setData(isEdit ? formFrom(schedule) : blankForm());
+        form.setData(isEdit ? formFrom(schedule) : blankForm(hasDefault));
     }, [open, schedule?.id]);
 
     const submit = (event) => {
@@ -230,13 +233,17 @@ export function WorkScheduleFormDialog({ open, onOpenChange, schedule = null }) 
                             <div className="grid gap-1">
                                 <Label htmlFor="is_default">Jadikan shift default</Label>
                                 <p className="text-sm text-muted-foreground">
-                                    Dipakai karyawan yang belum punya shift khusus. Hanya satu shift yang bisa
-                                    menjadi default.
+                                    {lockDefault
+                                        ? isEdit
+                                            ? 'Ini shift default. Untuk menggantinya, jadikan shift lain sebagai default.'
+                                            : 'Shift pertama otomatis menjadi default.'
+                                        : 'Dipakai karyawan yang belum punya shift khusus. Hanya satu shift yang bisa menjadi default.'}
                                 </p>
                             </div>
                             <Switch
                                 id="is_default"
                                 checked={form.data.is_default}
+                                disabled={lockDefault}
                                 onCheckedChange={(checked) => form.setData('is_default', checked)}
                             />
                         </div>

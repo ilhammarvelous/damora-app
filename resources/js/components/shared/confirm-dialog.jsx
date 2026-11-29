@@ -20,6 +20,7 @@ export function ConfirmDialog({
     onConfirm,
     processing = false,
     destructive = false,
+    hideConfirm = false,
 }) {
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -37,10 +38,12 @@ export function ConfirmDialog({
                     <Button variant="outline" disabled={processing} onClick={() => onOpenChange(false)}>
                         {cancelLabel}
                     </Button>
-                    <Button variant={destructive ? 'destructive' : 'default'} disabled={processing} onClick={onConfirm}>
-                        {processing && <SpinnerIcon className="animate-spin" />}
-                        {confirmLabel}
-                    </Button>
+                    {!hideConfirm && (
+                        <Button variant={destructive ? 'destructive' : 'default'} disabled={processing} onClick={onConfirm}>
+                            {processing && <SpinnerIcon className="animate-spin" />}
+                            {confirmLabel}
+                        </Button>
+                    )}
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>

@@ -19,13 +19,22 @@ final class UpdateWorkSchedule
      */
     public function execute(User $actor, WorkSchedule $schedule, array $data): WorkSchedule
     {
-        if ($data['is_default'] && ! $schedule->is_default && ! $schedule->is_active) {
+        $wantsDefault = (bool) $data['is_default'];
+
+        // Perusahaan tidak boleh tanpa shift default: default hanya bisa digantikan shift lain
+        if ($schedule->is_default && ! $wantsDefault) {
+            throw ValidationException::withMessages([
+                'is_default' => 'Shift default tidak bisa dimatikan. Jadikan shift lain sebagai default, maka shift ini berhenti menjadi default otomatis.',
+            ]);
+        }
+
+        if ($wantsDefault && ! $schedule->is_default && ! $schedule->is_active) {
             throw ValidationException::withMessages([
                 'is_default' => 'Shift nonaktif tidak bisa dijadikan default. Aktifkan shift ini terlebih dahulu.',
             ]);
         }
 
-        return DB::transaction(function () use ($actor, $schedule, $data) {
+        return DB::transaction(function () use ($actor, $schedule, $data, $wantsDefault) {
             $before = $schedule->auditSnapshot();
 
             $schedule->forceFill(WorkSchedule::attributesFromInput($data));
@@ -35,10 +44,8 @@ final class UpdateWorkSchedule
 
             $schedule->syncWorkDays($data['work_days']);
 
-            if ($data['is_default'] && ! $schedule->is_default) {
+            if ($wantsDefault && ! $schedule->is_default) {
                 $schedule->makeDefault();
-            } elseif (! $data['is_default'] && $schedule->is_default) {
-                $schedule->forceFill(['is_default' => false])->save();
             }
 
             $after = $schedule->auditSnapshot();

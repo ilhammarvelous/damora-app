@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Models\Concerns\BelongsToCompany;
 
-#[Fillable(['company_id', 'holiday_date', 'name'])]
+#[Fillable(['holiday_date', 'name'])]
 
 class Holiday extends Model
 {
@@ -20,6 +20,17 @@ class Holiday extends Model
     {
         return [
             'holiday_date' => 'date',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function auditSnapshot(): array
+    {
+        return [
+            'holiday_date' => $this->holiday_date->toDateString(),
+            'name' => $this->name,
         ];
     }
 

@@ -11,6 +11,9 @@ use Illuminate\Validation\Rule;
 
 abstract class EmployeeRequest extends FormRequest
 {
+    // Wajib ada nama sebelum @, domain berisi titik, dan akhiran minimal dua huruf (contoh: budi@perusahaan.com)
+    private const EMAIL_PATTERN = '/^[^@\s]+@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/';
+
     protected function prepareForValidation(): void
     {
         $code = trim((string) $this->input('employee_code'));
@@ -38,7 +41,9 @@ abstract class EmployeeRequest extends FormRequest
             ],
             'full_name' => ['required', 'string', 'max:150'],
             'email' => [
-                'required', 'email:rfc', 'max:190',
+                'required', 'string', 'max:190',
+                config('damora.validate_email_dns') ? 'email:rfc,strict,dns' : 'email:rfc,strict',
+                'regex:'.self::EMAIL_PATTERN,
                 // Email login unik di seluruh aplikasi, tanpa memandang huruf besar kecil
                 function (string $attribute, mixed $value, Closure $fail) use ($ignoreUserId) {
                     $taken = DB::table('users')
@@ -83,7 +88,8 @@ abstract class EmployeeRequest extends FormRequest
             'required' => ':attribute wajib diisi.',
             'max' => ':attribute maksimal :max karakter.',
             'unique' => ':attribute sudah dipakai di perusahaan Anda.',
-            'email' => 'Format email tidak valid.',
+            'email' => 'Format email tidak valid. Contoh: nama@perusahaan.com.',
+            'email.regex' => 'Format email tidak valid. Contoh: nama@perusahaan.com.',
             'enum' => ':attribute tidak valid.',
             'date_format' => ':attribute harus berformat tahun-bulan-tanggal.',
             'after_or_equal' => ':attribute tidak wajar.',
@@ -92,4 +98,6 @@ abstract class EmployeeRequest extends FormRequest
             'phone.regex' => 'Nomor HP hanya boleh berisi angka, spasi, tanda +, tanda -, dan tanda kurung.',
         ];
     }
+
+
 }
