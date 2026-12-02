@@ -20,7 +20,6 @@ final class FileStorage
 
     /**
      * Menyimpan gambar JPEG ke penyimpanan privat dan mencatatnya di tabel files.
-     * Bila pencatatan gagal, berkas fisiknya ikut dihapus.
      */
     public function storeImage(
         User $uploader,
@@ -29,36 +28,22 @@ final class FileStorage
         string $originalName,
         ?CarbonInterface $retainUntil = null,
     ): File {
-        if ($purpose !== FilePurpose::FACE_REFERENCE && $retainUntil === null) {
-            throw new LogicException('Tanggal simpan wajib diisi untuk berkas selain foto wajah referensi.');
-        }
+        return $this->store($uploader, $purpose, $jpegBinary, FileMimeType::JPEG, $originalName, $retainUntil);
+    }
 
-        $key = $this->makeKey($purpose, (int) $uploader->company_id, $originalName);
-        $disk = Storage::disk(self::DISK);
-
-        if (! $disk->put($key, $jpegBinary)) {
-            throw new RuntimeException('Berkas gagal disimpan ke penyimpanan.');
-        }
-
-        try {
-            $file = new File();
-            $file->forceFill([
-                'company_id' => $uploader->company_id,
-                'purpose' => $purpose->value,
-                'storage_key' => $key,
-                'mime_type' => FileMimeType::JPEG->value,
-                'size_bytes' => strlen($jpegBinary),
-                'sha256' => hash('sha256', $jpegBinary),
-                'uploaded_by' => $uploader->id,
-                'retain_until' => $retainUntil?->toDateString(),
-            ])->save();
-        } catch (Throwable $e) {
-            $disk->delete($key);
-
-            throw $e;
-        }
-
-        return $file;
+    /**
+     * Menyimpan berkas (gambar atau PDF) ke penyimpanan privat dan mencatatnya di tabel files.
+     * Jenis berkas harus diizinkan untuk tujuannya (sama dengan CHECK di basis data).
+     */
+    public function storeDocument(
+        User $uploader,
+        FilePurpose $purpose,
+        string $binary,
+        FileMimeType $mime,
+        string $originalName,
+        ?CarbonInterface $retainUntil = null,
+    ): File {
+        return $this->store($uploader, $purpose, $binary, $mime, $originalName, $retainUntil);
     }
 
     // Dipakai untuk membersihkan berkas fisik bila transaksi database dibatalkan
@@ -75,8 +60,52 @@ final class FileStorage
         }
     }
 
-    // Contoh: face-reference/12/eb521nc9q2xk_foto-budi.jpg
-    private function makeKey(FilePurpose $purpose, int $companyId, string $originalName): string
+    private function store(
+        User $uploader,
+        FilePurpose $purpose,
+        string $binary,
+        FileMimeType $mime,
+        string $originalName,
+        ?CarbonInterface $retainUntil,
+    ): File {
+        if (! in_array($mime, $purpose->allowedMimeTypes(), true)) {
+            throw new LogicException("Jenis berkas {$mime->value} tidak diizinkan untuk {$purpose->value}.");
+        }
+
+        if ($purpose->requiresRetainUntil() && $retainUntil === null) {
+            throw new LogicException('Tanggal simpan wajib diisi untuk berkas selain foto wajah referensi.');
+        }
+
+        $key = $this->makeKey($purpose, (int) $uploader->company_id, $originalName, $mime);
+        $disk = Storage::disk(self::DISK);
+
+        if (! $disk->put($key, $binary)) {
+            throw new RuntimeException('Berkas gagal disimpan ke penyimpanan.');
+        }
+
+        try {
+            $file = new File();
+            $file->forceFill([
+                'company_id' => $uploader->company_id,
+                'purpose' => $purpose->value,
+                'storage_key' => $key,
+                'mime_type' => $mime->value,
+                'size_bytes' => strlen($binary),
+                'sha256' => hash('sha256', $binary),
+                'uploaded_by' => $uploader->id,
+                'retain_until' => $retainUntil?->toDateString(),
+            ])->save();
+        } catch (Throwable $e) {
+            $disk->delete($key);
+
+            throw $e;
+        }
+
+        return $file;
+    }
+
+    // Contoh: face-reference/12/eb521nc9q2xk_foto-budi.jpg atau leave-attachment/12/ab12cd34ef56_surat-dokter.pdf
+    private function makeKey(FilePurpose $purpose, int $companyId, string $originalName, FileMimeType $mime): string
     {
         $folder = str_replace('_', '-', $purpose->value);
         $prefix = Str::lower(Str::random(12));
@@ -84,8 +113,8 @@ final class FileStorage
         // Nama asli hanya dipakai setelah dibersihkan; ekstensi ditentukan server
         $slug = Str::slug(pathinfo(basename($originalName), PATHINFO_FILENAME));
         $slug = Str::limit($slug, 40, '');
-        $slug = trim($slug, '-') ?: 'foto';
+        $slug = trim($slug, '-') ?: ($mime->isImage() ? 'foto' : 'dokumen');
 
-        return "{$folder}/{$companyId}/{$prefix}_{$slug}.jpg";
+        return "{$folder}/{$companyId}/{$prefix}_{$slug}.{$mime->extension()}";
     }
 }

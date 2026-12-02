@@ -28,7 +28,10 @@ return new class extends Migration
         });
 
         DB::statement("ALTER TABLE leave_types ADD CONSTRAINT leave_types_category_chk CHECK (category IN ('izin', 'sakit', 'cuti'))");
-        DB::statement("ALTER TABLE leave_types ADD CONSTRAINT leave_types_quota_chk CHECK (monthly_quota_days IS NULL OR monthly_quota_days >= 0)");
+        DB::statement("ALTER TABLE leave_types ADD CONSTRAINT leave_types_quota_chk CHECK (monthly_quota_days IS NULL OR (monthly_quota_days >= 0 AND monthly_quota_days <= 31))");
+        // dihitung ke kuota bulanan jika dan hanya jika kuotanya terisi
+        DB::statement("ALTER TABLE leave_types ADD CONSTRAINT leave_types_quota_pair_chk CHECK (counts_toward_quota = (monthly_quota_days IS NOT NULL))");
+        DB::statement('CREATE UNIQUE INDEX leave_types_company_name_unique ON leave_types (company_id, lower(name))');
     }
 
     /**

@@ -14,4 +14,16 @@ enum AttendanceStatus: string
     case INCOMPLETE = 'belum_lengkap';
     case HOLIDAY = 'libur';
     case LEAVE = 'izin';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::ON_TIME => 'Tepat waktu',
+            self::LATE => 'Terlambat',
+            self::ABSENT => 'Alpa',
+            self::INCOMPLETE => 'Belum lengkap',
+            self::HOLIDAY => 'Libur',
+            self::LEAVE => 'Izin',
+        };
+    }
 }

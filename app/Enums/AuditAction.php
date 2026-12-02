@@ -11,6 +11,7 @@ enum AuditAction: string
     case CREATE = 'buat';
     case UPDATE = 'ubah';
     case DELETE = 'hapus';
+    case CANCEL = 'batalkan';
     case APPROVE = 'setujui';
     case REJECT = 'tolak';
     case FINALIZE = 'finalisasi';

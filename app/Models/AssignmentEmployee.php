@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\AssignmentEmployeeStatus;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 
 class AssignmentEmployee extends Pivot
@@ -22,4 +23,7 @@ class AssignmentEmployee extends Pivot
             'completed_at' => 'datetime',
         ];
     }
+
+    public function assignment(): BelongsTo { return $this->belongsTo(Assignment::class); }
+    public function employee(): BelongsTo { return $this->belongsTo(Employee::class); }
 }

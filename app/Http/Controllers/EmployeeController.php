@@ -45,7 +45,7 @@ class EmployeeController extends Controller
             ->when(in_array($status, array_column(AccountStatus::cases(), 'value'), true), fn ($query) => $query->where('status', $status))
             ->when(in_array($category, array_column(EmployeeCategory::cases(), 'value'), true), fn ($query) => $query->where('category', $category))
             ->orderBy('full_name')
-            ->paginate(10)
+            ->paginate(5)
             ->withQueryString();
 
         return Inertia::render('employees/index', [

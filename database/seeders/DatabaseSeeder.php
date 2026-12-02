@@ -26,6 +26,7 @@ class DatabaseSeeder extends Seeder
             CompanySeeder::class,
             UserSeeder::class,
             EmployeeSeeder::class,
+            LeaveTypeSeeder::class
         ]);
     }
 }

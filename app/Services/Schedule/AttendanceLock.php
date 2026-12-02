@@ -19,6 +19,7 @@ class AttendanceLock
 
         return DB::table('attendance_days')
             ->whereIn('employee_id', $employeeIds)
+            ->where('status', '<>', 'izin')
             ->where('work_date', '>=', $from)
             ->when($to !== null, fn ($query) => $query->where('work_date', '<=', $to))
             ->exists();
@@ -40,6 +41,7 @@ class AttendanceLock
 
         $rows = DB::table('attendance_days')
             ->whereIn('employee_id', $employeeIds)
+            ->where('status', '<>', 'izin')
             ->whereBetween('work_date', [$from, $to])
             ->get(['employee_id', 'work_date']);
 

@@ -69,10 +69,23 @@ function MapSync({ position }) {
  * Pemilih titik di peta.
  * @param {{ latitude, longitude, radius, onChange: ({latitude, longitude}) => void, disabled?: boolean, className?: string }} props
  */
-export default function MapPicker({ latitude, longitude, radius, onChange, disabled = false, className }) {
+export default function MapPicker({
+    latitude,
+    longitude,
+    radius,
+    onChange,
+    disabled = false,
+    className,
+    mapClassName = 'h-64 md:h-80',
+    scrollWheelZoom = true,
+}) {
     const position = useMemo(() => toPosition(latitude, longitude), [latitude, longitude]);
     const initial = useRef(position); // pusat awal hanya dibaca sekali oleh MapContainer
     const radiusM = Number(radius);
+
+    // Selalu memakai onChange terbaru. Penangan seret pin dibuat sekali, jadi tidak boleh menyimpan salinan lama.
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
 
     const pick = (lat, lng) => onChange({ latitude: format(lat), longitude: format(lng) });
 
@@ -94,7 +107,8 @@ export default function MapPicker({ latitude, longitude, radius, onChange, disab
                 minZoom={3}
                 maxBounds={[[-90, -180], [90, 180]]}
                 maxBoundsViscosity={1}
-                className="relative z-0 h-64 w-full md:h-80"
+                scrollWheelZoom={scrollWheelZoom}
+                className={cn('relative z-0 w-full', mapClassName)}
             >
                 <TileLayer attribution={mapConfig.attribution} url={mapConfig.tileUrl} maxZoom={19} />
                 <ClickHandler onPick={pick} disabled={disabled} />

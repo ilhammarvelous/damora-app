@@ -34,9 +34,15 @@ return new class extends Migration
             $table->index('leave_type_id');
         });
 
+        DB::statement('CREATE EXTENSION IF NOT EXISTS btree_gist');
         DB::statement("ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_status_chk CHECK (status IN ('menunggu', 'disetujui', 'ditolak', 'dibatalkan'))");
         DB::statement("ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_dates_chk CHECK (end_date >= start_date)");
         DB::statement("ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_days_chk CHECK (total_days > 0)");
+        DB::statement("ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_decision_chk CHECK (status NOT IN ('disetujui', 'ditolak') OR (decided_by IS NOT NULL AND decided_at IS NOT NULL))");
+        // satu karyawan tidak boleh punya dua pengajuan menunggu atau disetujui pada tanggal yang sama
+        DB::statement("ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_no_overlap_excl
+            EXCLUDE USING gist (employee_id WITH =, daterange(start_date, end_date, '[]') WITH &&)
+            WHERE (status IN ('menunggu', 'disetujui'))");
     }
 
     /**

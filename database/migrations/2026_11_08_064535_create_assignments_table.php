@@ -34,6 +34,7 @@ return new class extends Migration
         DB::statement("ALTER TABLE assignments ADD CONSTRAINT assignments_status_chk CHECK (status IN ('draf', 'ditugaskan', 'berjalan', 'selesai', 'dibatalkan'))");
         DB::statement("ALTER TABLE assignments ADD CONSTRAINT assignments_span_chk CHECK (end_at > start_at)");
         DB::statement("ALTER TABLE assignments ADD CONSTRAINT assignments_radius_chk CHECK (radius_m > 0)");
+        DB::statement("ALTER TABLE assignments ADD CONSTRAINT assignments_coords_chk CHECK (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)");
     }
 
     /**

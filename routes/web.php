@@ -8,6 +8,10 @@ use App\Http\Controllers\EmployeeGroupController;
 use App\Http\Controllers\HolidayController;
 use App\Http\Controllers\ScheduleAssignmentController;
 use App\Http\Controllers\ShiftRosterController;
+use App\Http\Controllers\AssignmentController;
+use App\Http\Controllers\LeaveAttachmentController;
+use App\Http\Controllers\LeaveRequestController;
+use App\Http\Controllers\LeaveTypeController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -68,13 +72,36 @@ Route::middleware('auth')->group(function () {
         ->name('employee-groups.members');
 
     Route::resource('penerapan-shift', ScheduleAssignmentController::class)
-    ->parameters(['penerapan-shift' => 'scheduleAssignment'])
-    ->names('schedule-assignments')
-    ->only(['index', 'store', 'destroy']);
+        ->parameters(['penerapan-shift' => 'scheduleAssignment'])
+        ->names('schedule-assignments')
+        ->only(['index', 'store', 'destroy']);
 
     Route::patch('penerapan-shift/{scheduleAssignment}/akhiri', [ScheduleAssignmentController::class, 'end'])
         ->name('schedule-assignments.end');
 
     Route::get('roster', [ShiftRosterController::class, 'index'])->name('rosters.index');
     Route::put('roster', [ShiftRosterController::class, 'update'])->name('rosters.update');
+
+    Route::resource('penugasan', AssignmentController::class)
+        ->parameters(['penugasan' => 'assignment'])
+        ->names('assignments')
+        ->only(['index', 'store', 'update']);
+
+    Route::patch('penugasan/{assignment}/batalkan', [AssignmentController::class, 'cancel'])->name('assignments.cancel');
+
+    Route::resource('jenis-izin', LeaveTypeController::class)
+        ->parameters(['jenis-izin' => 'leaveType'])
+        ->names('leave-types')
+        ->only(['index', 'store', 'update']);
+
+    Route::patch('jenis-izin/{leaveType}/status', [LeaveTypeController::class, 'updateStatus'])->name('leave-types.status');
+
+    Route::resource('izin', LeaveRequestController::class)
+        ->parameters(['izin' => 'leaveRequest'])
+        ->names('leave-requests')
+        ->only(['index', 'store']);
+
+    Route::patch('izin/{leaveRequest}/keputusan', [LeaveRequestController::class, 'decide'])->name('leave-requests.decide');
+    Route::patch('izin/{leaveRequest}/batalkan', [LeaveRequestController::class, 'cancel'])->name('leave-requests.cancel');
+    Route::get('izin/{leaveRequest}/lampiran', LeaveAttachmentController::class)->name('leave-requests.attachment');
 });

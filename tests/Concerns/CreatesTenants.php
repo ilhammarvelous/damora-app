@@ -44,7 +44,7 @@ trait CreatesTenants
     }
 
     // Karyawan langsung lewat basis data. Yang aktif wajib punya foto wajah referensi (CHECK basis data).
-    protected function insertEmployee(Company $company, User $uploader, string $code, bool $active = false): int
+    protected function insertEmployee(Company $company, User $uploader, string $code, bool $active = false, string $category = 'staf_kantor'): int
     {
         $account = $this->createUser($company, UserRole::EMPLOYEE, strtolower($code).'-'.$company->id.'@x.test');
 
@@ -53,7 +53,7 @@ trait CreatesTenants
             'user_id' => $account->id,
             'employee_code' => $code,
             'full_name' => 'Karyawan '.$code,
-            'category' => 'staf_kantor',
+            'category' => $category,
             'start_date' => '2020-01-01',
             'status' => $active ? 'aktif' : 'nonaktif',
         ];

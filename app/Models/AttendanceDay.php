@@ -10,12 +10,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use App\Models\Concerns\BelongsToCompany;
 
-#[Fillable([
-    'company_id', 'employee_id', 'work_date', 'schedule_id',
-    'scheduled_clock_in', 'scheduled_break_start', 'scheduled_break_end', 'scheduled_clock_out',
-    'scheduled_start_at', 'scheduled_end_at', 'clock_in_at', 'clock_out_at',
-    'work_minutes', 'late_minutes', 'status', 'leave_request_id',
-])]
+// #[Fillable([
+//     'company_id', 'employee_id', 'work_date', 'schedule_id',
+//     'scheduled_clock_in', 'scheduled_break_start', 'scheduled_break_end', 'scheduled_clock_out',
+//     'scheduled_start_at', 'scheduled_end_at', 'clock_in_at', 'clock_out_at',
+//     'work_minutes', 'late_minutes', 'status', 'leave_request_id',
+// ])]
 
 class AttendanceDay extends Model
 {
@@ -36,6 +36,11 @@ class AttendanceDay extends Model
             'work_minutes' => 'integer',
             'late_minutes' => 'integer',
         ];
+    }
+
+    public function isLeave(): bool
+    {
+        return $this->status === AttendanceStatus::LEAVE;
     }
 
     public function company(): BelongsTo { return $this->belongsTo(Company::class); }
