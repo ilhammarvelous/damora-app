@@ -19,8 +19,11 @@ return new class extends Migration
             $table->integer('rounding_interval_minutes');
             $table->integer('minimum_minutes');
             $table->date('effective_from');
+            $table->foreignId('created_by')->constrained('users')->restrictOnDelete();
             $table->timestampTz('created_at')->useCurrent();
             $table->timestampTz('updated_at')->useCurrent();
+            $table->unique(['company_id', 'effective_from']);
+            $table->index('created_by');
             $table->index(['company_id', 'effective_from']);
         });
 

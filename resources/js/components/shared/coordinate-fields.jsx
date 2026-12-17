@@ -5,12 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LocateIcon, SpinnerIcon } from '@/lib/icons';
+import { cn } from '@/lib/utils';
 
 // Peta dimuat saat dibutuhkan, bukan saat halaman dimuat
 const MapPicker = lazy(() => import('@/components/shared/map-picker'));
 
 /**
- * Peta, isian lintang dan bujur, dan tombol "Gunakan lokasi saya".
+ * Tombol "Gunakan lokasi saya", peta, serta isian lintang dan bujur.
  * @param {{ latitude, longitude, radius, onChange: ({latitude, longitude}) => void, errors?: {latitude?: string, longitude?: string}, disabled?: boolean, mapClassName?: string, idPrefix?: string }} props
  */
 export function CoordinateFields({
@@ -50,7 +51,25 @@ export function CoordinateFields({
 
     return (
         <div className="grid gap-3">
-            <Suspense fallback={<Skeleton className="h-56 w-full rounded-lg md:h-72" />}>
+            {/* Tombol lokasi di atas peta */}
+            {!disabled && (
+                <div className="grid gap-1">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-fit"
+                        onClick={useDevicePosition}
+                        disabled={locating}
+                    >
+                        {locating ? <SpinnerIcon className="animate-spin" /> : <LocateIcon />}
+                        Gunakan lokasi saya
+                    </Button>
+                    {locateError && <p className="text-sm text-destructive">{locateError}</p>}
+                </div>
+            )}
+
+            <Suspense fallback={<Skeleton className={cn('w-full rounded-lg', mapClassName)} />}>
                 <MapPicker
                     latitude={latitude}
                     longitude={longitude}
@@ -58,17 +77,18 @@ export function CoordinateFields({
                     onChange={onChange}
                     disabled={disabled}
                     mapClassName={mapClassName}
-                    scrollWheelZoom={false}
+                    scrollWheelZoom={true}
                 />
             </Suspense>
 
             {!disabled && (
                 <p className="text-sm text-muted-foreground">
-                    Klik peta atau geser pin untuk memilih titik. Zoom dengan tombol + dan − pada peta. Koordinat terisi
-                    otomatis dan juga bisa diketik.
+                    Klik peta atau geser pin untuk memilih titik. Zoom dengan scroll mouse atau tombol + dan − pada
+                    peta. Koordinat terisi otomatis dan juga bisa diketik.
                 </p>
             )}
 
+            {/* Field latitude dan longitude */}
             <div className="grid gap-4 sm:grid-cols-2">
                 <FormField id={`${idPrefix}-latitude`} label="Lintang (latitude)" error={errors.latitude}>
                     <Input
@@ -95,23 +115,6 @@ export function CoordinateFields({
                     />
                 </FormField>
             </div>
-
-            {!disabled && (
-                <div className="grid gap-1">
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="w-fit"
-                        onClick={useDevicePosition}
-                        disabled={locating}
-                    >
-                        {locating ? <SpinnerIcon className="animate-spin" /> : <LocateIcon />}
-                        Gunakan lokasi saya
-                    </Button>
-                    {locateError && <p className="text-sm text-destructive">{locateError}</p>}
-                </div>
-            )}
         </div>
     );
 }

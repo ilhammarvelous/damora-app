@@ -32,8 +32,8 @@ export function LocationStatusDialog({ location, open, onOpenChange }) {
             title={activating ? 'Aktifkan lokasi kantor?' : 'Nonaktifkan lokasi kantor?'}
             description={
                 activating
-                    ? `"${location.name}" akan bisa dipakai lagi untuk absensi karyawan kantor.`
-                    : `"${location.name}" tidak akan bisa dipakai untuk absensi. Riwayat absensi yang sudah tercatat tetap aman dan lokasi bisa diaktifkan kembali kapan saja.`
+                    ? `"${location.name}" bisa dipakai lagi untuk absensi karyawan yang ditempatkan di sini.`
+                    : `"${location.name}" tidak dipakai untuk absensi selama nonaktif. Penempatan karyawan dan riwayat absensi tetap tersimpan, dan kantor bisa diaktifkan kembali kapan saja.`
             }
             confirmLabel={activating ? 'Ya, aktifkan' : 'Ya, nonaktifkan'}
             onConfirm={confirm}

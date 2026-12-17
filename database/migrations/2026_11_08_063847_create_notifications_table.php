@@ -29,7 +29,7 @@ return new class extends Migration
             $table->index(['user_id', 'scheduled_at']);
         });
 
-        DB::statement("ALTER TABLE notifications ADD CONSTRAINT notifications_type_chk CHECK (type IN ('pengingat_pulang', 'keputusan_izin', 'penugasan_baru'))");
+        DB::statement("ALTER TABLE notifications ADD CONSTRAINT notifications_type_chk CHECK (type IN ('pengingat_pulang', 'keputusan_izin'))");
         DB::statement("ALTER TABLE notifications ADD CONSTRAINT notifications_action_chk CHECK (action IN ('absen_pulang', 'lanjut_lembur'))");
     }
 

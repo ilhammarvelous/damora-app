@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Support\WorkTime;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -13,22 +14,26 @@ class WorkScheduleResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $hm = fn (?string $time) => $time === null ? null : substr($time, 0, 5);
+        $minutes = $this->totalMinutes();
+        $blocked = $this->deleteBlockedReason();
+
+        if ($blocked === null && (bool) ($this->getAttributes()['used_by_shifts'] ?? false)) {
+            $blocked = 'Jam kerja sudah dipakai jadwal shift atau pengajuan jadwal sehingga riwayatnya harus tetap ada.';
+        }
 
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'shift_code' => $this->shift_code,
-            'clock_in_time' => $hm($this->clock_in_time),
-            'break_start_time' => $hm($this->break_start_time),
-            'break_end_time' => $hm($this->break_end_time),
-            'clock_out_time' => $hm($this->clock_out_time),
-            'crosses_midnight' => $this->crosses_midnight,
-            'late_tolerance_minutes' => $this->late_tolerance_minutes,
-            'clock_in_opens_minutes_before' => $this->clock_in_opens_minutes_before,
-            'is_default' => $this->is_default,
-            'is_active' => $this->is_active,
-            'work_days' => $this->whenLoaded('days', fn () => $this->workDayNumbers(), []),
+            'type' => $this->type->value,
+            'type_label' => $this->type->label(),
+            'total_minutes' => $minutes,
+            // Office: total per minggu (contoh "48 Jam"); Shift: total per hari
+            'total_label' => $minutes % 60 === 0 ? intdiv($minutes, 60).' Jam' : WorkTime::format($minutes),
+            'total_unit' => $this->isShift() ? 'per hari' : 'per minggu',
+            'employees_count' => (int) ($this->employees_count ?? 0),
+            'can_delete' => $blocked === null,
+            'delete_blocked_reason' => $blocked,
+            'days' => $this->days->map(fn ($day) => $day->toDetail() + ['work_label' => WorkTime::format((int) $day->work_minutes)])->values(),
         ];
     }
 }

@@ -6,59 +6,53 @@ use App\Enums\AuditAction;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\AuditLogger;
+use App\Services\Schedule\WorkScheduleDays;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class UpdateWorkSchedule
 {
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly WorkScheduleDays $days,
+    ) {}
 
     /**
+     * Tipe (Office atau Shift) tidak bisa diubah. Absensi yang sudah tercatat menyimpan salinan jamnya sendiri.
+     *
      * @param  array<string, mixed>  $data  hasil validated()
      */
     public function execute(User $actor, WorkSchedule $schedule, array $data): WorkSchedule
     {
-        $wantsDefault = (bool) $data['is_default'];
+        $rows = $this->days->rows($schedule->type, $data);
 
-        // Perusahaan tidak boleh tanpa shift default: default hanya bisa digantikan shift lain
-        if ($schedule->is_default && ! $wantsDefault) {
-            throw ValidationException::withMessages([
-                'is_default' => 'Shift default tidak bisa dimatikan. Jadikan shift lain sebagai default, maka shift ini berhenti menjadi default otomatis.',
-            ]);
-        }
+        try {
+            return DB::transaction(function () use ($actor, $schedule, $data, $rows) {
+                DB::table('work_schedules')->where('id', $schedule->id)->lockForUpdate()->first();
 
-        if ($wantsDefault && ! $schedule->is_default && ! $schedule->is_active) {
-            throw ValidationException::withMessages([
-                'is_default' => 'Shift nonaktif tidak bisa dijadikan default. Aktifkan shift ini terlebih dahulu.',
-            ]);
-        }
+                $before = $schedule->auditSnapshot();
 
-        return DB::transaction(function () use ($actor, $schedule, $data, $wantsDefault) {
-            $before = $schedule->auditSnapshot();
+                $schedule->fill(['name' => $data['name']]);
+                if ($schedule->isDirty()) {
+                    $schedule->save();
+                }
 
-            $schedule->forceFill(WorkSchedule::attributesFromInput($data));
-            if ($schedule->isDirty()) {
-                $schedule->save();
-            }
+                $this->days->replace($schedule, $rows);
 
-            $schedule->syncWorkDays($data['work_days']);
+                $after = $schedule->auditSnapshot();
+                $changed = array_keys(array_filter($after, fn ($value, $key) => $before[$key] !== $value, ARRAY_FILTER_USE_BOTH));
 
-            if ($wantsDefault && ! $schedule->is_default) {
-                $schedule->makeDefault();
-            }
+                // Tidak ada yang berubah: tidak perlu mencatat audit
+                if ($changed !== []) {
+                    $this->audit->record($actor, AuditAction::UPDATE, $schedule, Arr::only($before, $changed), Arr::only($after, $changed));
+                }
 
-            $after = $schedule->auditSnapshot();
-            $changed = array_keys(array_filter($after, fn ($value, $key) => $before[$key] !== $value, ARRAY_FILTER_USE_BOTH));
-
-            // Tidak ada yang berubah: tidak perlu mencatat audit
-            if ($changed === []) {
                 return $schedule;
-            }
-
-            $this->audit->record($actor, AuditAction::UPDATE, $schedule, Arr::only($before, $changed), Arr::only($after, $changed));
-
-            return $schedule;
-        });
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => 'Nama jam kerja sudah dipakai di perusahaan Anda.']);
+        }
     }
 }

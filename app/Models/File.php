@@ -44,7 +44,9 @@ class File extends Model
     public function uploader(): BelongsTo { return $this->belongsTo(User::class, 'uploaded_by'); }
 
     // Karyawan yang foto referensinya adalah file ini (kosong bila sudah diganti atau dicabut)
-    public function faceOwner(): HasOne { return $this->hasOne(Employee::class, 'face_photo_file_id'); }
+    // public function faceOwner(): HasOne { return $this->hasOne(Employee::class, 'face_photo_file_id'); }
+        // Karyawan yang foto profilnya adalah file ini (kosong bila sudah diganti atau dihapus)
+    public function photoOwner(): HasOne { return $this->hasOne(Employee::class, 'photo_file_id'); }
 
     public function attendanceLogs(): HasMany { return $this->hasMany(AttendanceLog::class, 'photo_file_id'); }
     public function faceReferenceLogs(): HasMany { return $this->hasMany(AttendanceLog::class, 'face_reference_file_id'); }
@@ -67,7 +69,7 @@ class File extends Model
         return $query
             ->whereNotNull('retain_until')
             ->where('retain_until', '<', now()->toDateString())
-            ->whereDoesntHave('faceOwner')
+            ->whereDoesntHave('photoOwner')
             ->whereDoesntHave('attendanceLogs')
             ->whereDoesntHave('faceReferenceLogs')
             ->whereDoesntHave('leaveRequests')

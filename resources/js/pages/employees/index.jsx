@@ -3,14 +3,15 @@ import { useEffect, useState } from 'react';
 
 import { PageHeader } from '@/components/shared/page-header';
 import { SimplePagination } from '@/components/shared/simple-pagination';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CredentialsDialog } from '@/features/employees/credentials-dialog';
-import { EmployeeFaceDialog } from '@/features/employees/employee-face-dialog';
+import { EmployeeDeleteDialog } from '@/features/employees/employee-delete-dialog';
 import { EmployeeFormDialog } from '@/features/employees/employee-form-dialog';
 import { EmployeePasswordDialog } from '@/features/employees/employee-password-dialog';
+import { EmployeeScheduleDialog } from '@/features/employees/employee-schedule-dialog';
 import { EmployeeStatusDialog } from '@/features/employees/employee-status-dialog';
 import { EmployeeTable } from '@/features/employees/employee-table';
 import { employeeRoutes } from '@/features/employees/routes';
@@ -18,19 +19,34 @@ import { useTableFilters } from '@/hooks/use-table-filters';
 import AppLayout from '@/layouts/app-layout';
 import { PlusIcon } from '@/lib/icons';
 
-export default function EmployeesIndex({ employees, filters, categories, defaults }) {
+const TABS = [
+    { value: 'aktif', label: 'Aktif' },
+    { value: 'nonaktif', label: 'Tidak Aktif' },
+    { value: 'baru', label: 'Baru' },
+    { value: 'akan_berakhir', label: 'Akan Berakhir' },
+];
+
+const EMPTY_MESSAGES = {
+    aktif: 'Belum ada karyawan aktif. Klik "Tambah Data" untuk memulai.',
+    nonaktif: 'Tidak ada karyawan yang nonaktif.',
+    baru: 'Tidak ada karyawan yang bergabung dalam 30 hari terakhir.',
+    akan_berakhir: 'Tidak ada kontrak karyawan yang berakhir dalam 30 hari ke depan.',
+};
+
+export default function EmployeesIndex({ employees, filters, counts, options, defaults }) {
     const { flash } = usePage().props;
+    const list = employees.data;
 
     const [values, setFilter] = useTableFilters(employeeRoutes.index, {
         search: filters.search ?? '',
-        status: filters.status ?? 'semua',
-        category: filters.category ?? 'semua',
+        tab: filters.tab ?? 'aktif',
     });
 
     const [form, setForm] = useState({ open: false, employee: null });
-    const [faceTarget, setFaceTarget] = useState(null);
+    const [scheduleTarget, setScheduleTarget] = useState(null);
     const [statusTarget, setStatusTarget] = useState(null);
     const [passwordTarget, setPasswordTarget] = useState(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
     const [credentials, setCredentials] = useState(null);
 
     // Kata sandi sementara dikirim server sekali lewat flash; simpan hanya selama dialog terbuka
@@ -38,10 +54,7 @@ export default function EmployeesIndex({ employees, filters, categories, default
         if (flash?.credentials) setCredentials(flash.credentials);
     }, [flash?.credentials]);
 
-    const hasFilter = values.search !== '' || values.status !== 'semua' || values.category !== 'semua';
-    const emptyMessage = hasFilter
-        ? 'Tidak ada karyawan yang cocok dengan pencarian.'
-        : 'Belum ada karyawan. Klik "Tambah Karyawan" untuk memulai.';
+    const emptyMessage = values.search !== '' ? 'Tidak ada karyawan yang cocok dengan pencarian.' : EMPTY_MESSAGES[values.tab];
 
     return (
         <>
@@ -49,55 +62,47 @@ export default function EmployeesIndex({ employees, filters, categories, default
 
             <PageHeader
                 title="Karyawan"
-                description="Data karyawan beserta foto wajah referensi untuk verifikasi absensi."
+                description="Data karyawan, penempatan kantor, dan jadwal kerjanya."
                 actions={
                     <Button onClick={() => setForm({ open: true, employee: null })}>
                         <PlusIcon />
-                        Tambah Karyawan
+                        Tambah Data
                     </Button>
                 }
             />
 
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <Input
-                        value={values.search}
-                        onChange={(e) => setFilter('search', e.target.value)}
-                        placeholder="Cari nama, kode, email, atau nomor HP..."
-                        className="sm:w-80"
-                        aria-label="Cari karyawan"
-                    />
-                    <Select value={values.category} onValueChange={(value) => setFilter('category', value)}>
-                        <SelectTrigger className="sm:w-48" aria-label="Filter kategori">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="semua">Semua kategori</SelectItem>
-                            {categories.map((category) => (
-                                <SelectItem key={category.value} value={category.value}>
-                                    {category.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-
-                <Tabs value={values.status} onValueChange={(value) => setFilter('status', value)}>
+            <div className="overflow-x-auto">
+                <Tabs value={values.tab} onValueChange={(value) => setFilter('tab', value)}>
                     <TabsList>
-                        <TabsTrigger value="semua">Semua</TabsTrigger>
-                        <TabsTrigger value="aktif">Aktif</TabsTrigger>
-                        <TabsTrigger value="nonaktif">Nonaktif</TabsTrigger>
+                        {TABS.map((tab) => (
+                            <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5">
+                                {tab.label}
+                                <Badge variant={tab.value === 'akan_berakhir' && counts[tab.value] > 0 ? 'destructive' : 'secondary'}>
+                                    {counts[tab.value]}
+                                </Badge>
+                            </TabsTrigger>
+                        ))}
                     </TabsList>
                 </Tabs>
             </div>
 
+            <Input
+                value={values.search}
+                onChange={(e) => setFilter('search', e.target.value)}
+                placeholder="Cari nama, ID, email, atau nomor telepon..."
+                className="sm:max-w-md"
+                aria-label="Cari karyawan"
+            />
+
             <EmployeeTable
-                employees={employees.data}
+                employees={list}
+                from={employees.meta.from ?? 1}
                 emptyMessage={emptyMessage}
+                onSchedule={setScheduleTarget}
                 onEdit={(employee) => setForm({ open: true, employee })}
-                onChangeFace={setFaceTarget}
-                onResetPassword={setPasswordTarget}
                 onToggleStatus={setStatusTarget}
+                onResetPassword={setPasswordTarget}
+                onDelete={setDeleteTarget}
             />
 
             <SimplePagination meta={employees.meta} links={employees.links} />
@@ -106,14 +111,14 @@ export default function EmployeesIndex({ employees, filters, categories, default
                 open={form.open}
                 onOpenChange={(open) => setForm((current) => ({ ...current, open }))}
                 employee={form.employee}
-                categories={categories}
+                options={options}
                 defaults={defaults}
             />
 
-            <EmployeeFaceDialog
-                employee={faceTarget}
-                open={faceTarget !== null}
-                onOpenChange={(open) => !open && setFaceTarget(null)}
+            <EmployeeScheduleDialog
+                employee={scheduleTarget}
+                open={scheduleTarget !== null}
+                onOpenChange={(open) => !open && setScheduleTarget(null)}
             />
 
             <EmployeeStatusDialog
@@ -126,6 +131,12 @@ export default function EmployeesIndex({ employees, filters, categories, default
                 employee={passwordTarget}
                 open={passwordTarget !== null}
                 onOpenChange={(open) => !open && setPasswordTarget(null)}
+            />
+
+            <EmployeeDeleteDialog
+                employee={deleteTarget}
+                open={deleteTarget !== null}
+                onOpenChange={(open) => !open && setDeleteTarget(null)}
             />
 
             <CredentialsDialog credentials={credentials} onClose={() => setCredentials(null)} />

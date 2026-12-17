@@ -103,3 +103,23 @@ export function formatDateRange(from, to) {
 
     return `${formatDate(from)} – ${formatDate(to)}`;
 }
+
+// Contoh: 5000000 menjadi "Rp 5.000.000"
+export function formatRupiah(value) {
+    if (value === null || value === undefined || value === '') return '-';
+
+    return `Rp ${new Intl.NumberFormat('id-ID').format(Number(value))}`;
+}
+
+// Contoh: 12.5 menjadi "12,5"
+export function formatNumber(value) {
+    return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(Number(value));
+}
+
+// Tambah hari pada tanggal Y-m-d tanpa bergantung zona waktu peramban
+export function addDaysToDate(date, days) {
+    const result = new Date(`${date}T00:00:00Z`);
+    result.setUTCDate(result.getUTCDate() + days);
+
+    return result.toISOString().slice(0, 10);
+}

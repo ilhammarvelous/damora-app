@@ -9,7 +9,6 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 final class SetEmployeeActive
 {
@@ -21,17 +20,8 @@ final class SetEmployeeActive
      */
     public function execute(User $actor, Employee $employee, bool $active): Employee
     {
-        $isActive = $employee->status === AccountStatus::ACTIVE;
-
-        if ($isActive === $active) {
+        if (($employee->status === AccountStatus::ACTIVE) === $active) {
             return $employee;
-        }
-
-        // Basis data menolak karyawan aktif tanpa foto wajah referensi
-        if ($active && ! $employee->hasFaceReference()) {
-            throw ValidationException::withMessages([
-                'is_active' => 'Karyawan belum punya foto wajah referensi. Unggah foto wajah terlebih dahulu.',
-            ]);
         }
 
         return DB::transaction(function () use ($actor, $employee, $active) {
@@ -56,7 +46,7 @@ final class SetEmployeeActive
         });
     }
 
-    // Tanggal hari ini menurut zona waktu perusahaan, tetapi tidak sebelum tanggal mulai bekerja
+    // Tanggal hari ini menurut zona waktu perusahaan, tetapi tidak sebelum tanggal bergabung
     private function endDateFor(User $actor, Employee $employee): string
     {
         $today = Carbon::now($actor->company->timezone)->toDateString();

@@ -3,11 +3,12 @@
 namespace App\Services\Schedule;
 
 use App\Models\WorkSchedule;
+use App\Models\WorkScheduleDay;
 
 /**
  * Hasil penentuan jadwal satu karyawan pada satu tanggal.
- *  - status shift   : karyawan bekerja dengan $schedule
- *  - status day_off : libur. reason = roster | holiday | non_work_day
+ *  - status shift   : bekerja dengan $schedule dan jam $day
+ *  - status day_off : libur. reason = holiday | non_work_day | shift_off
  *  - status none    : tidak ada jadwal. reason = not_employed | no_schedule
  */
 final readonly class ResolvedShift
@@ -16,10 +17,8 @@ final readonly class ResolvedShift
     public const DAY_OFF = 'day_off';
     public const NONE = 'none';
 
-    public const SOURCE_ROSTER = 'roster';
-    public const SOURCE_INDIVIDUAL = 'individual';
-    public const SOURCE_GROUP = 'group';
-    public const SOURCE_DEFAULT = 'default';
+    public const SOURCE_OFFICE = 'office';
+    public const SOURCE_SHIFT = 'shift';
 
     public function __construct(
         public string $status,
@@ -27,11 +26,12 @@ final readonly class ResolvedShift
         public ?string $source = null,
         public ?string $reason = null,
         public ?string $holidayName = null,
+        public ?WorkScheduleDay $day = null,
     ) {}
 
-    public static function shift(WorkSchedule $schedule, string $source): self
+    public static function shift(WorkSchedule $schedule, string $source, ?WorkScheduleDay $day): self
     {
-        return new self(self::SHIFT, $schedule, $source);
+        return new self(self::SHIFT, $schedule, $source, day: $day);
     }
 
     public static function dayOff(string $reason, ?WorkSchedule $schedule = null, ?string $source = null, ?string $holidayName = null): self

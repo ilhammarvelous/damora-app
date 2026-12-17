@@ -4,22 +4,21 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Employee;
-use App\Models\ShiftRoster;
 use App\Models\User;
+use App\Services\Schedule\ResolvedShift;
 use App\Services\Schedule\ShiftResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
-use Tests\Concerns\CreatesSchedules;
 use Tests\Concerns\CreatesTenants;
+use Tests\Concerns\CreatesWorkSchedules;
 use Tests\TestCase;
 
-// Kalender uji: 1 Maret 2026 hari Minggu, 2 Maret Senin, 3 Maret Selasa, 7 Maret Sabtu
 class ShiftResolverTest extends TestCase
 {
-    use CreatesSchedules;
     use CreatesTenants;
+    use CreatesWorkSchedules;
     use RefreshDatabase;
 
     private Company $company;
@@ -32,255 +31,200 @@ class ShiftResolverTest extends TestCase
 
         $this->company = $this->createCompany('PT A');
         $this->owner = $this->createOwner($this->company);
-        $this->resolver = new ShiftResolver();
+        $this->resolver = app(ShiftResolver::class);
     }
 
-    private function employee(string $code = 'K001'): Employee
+    // 2026-12-07 adalah hari Senin
+    private function employee(string $code = 'K001', $schedule = null, array $override = []): Employee
     {
-        return $this->employeeModel($this->insertEmployee($this->company, $this->owner, $code));
-    }
+        $id = $this->insertEmployee($this->company, $this->owner, $code, true);
 
-    private function roster(Employee $employee, string $date, ?int $scheduleId): void
-    {
-        $roster = new ShiftRoster();
-        $roster->forceFill([
-            'company_id' => $this->company->id, 'employee_id' => $employee->id,
-            'work_date' => $date, 'schedule_id' => $scheduleId, 'created_by' => $this->owner->id,
-        ])->save();
-    }
-
-    public function test_default_shift_applies_on_work_days(): void
-    {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $employee = $this->employee();
-
-        $result = $this->resolver->resolve($employee, '2026-03-02');
-
-        $this->assertSame('shift', $result->status);
-        $this->assertSame('default', $result->source);
-        $this->assertSame($default->id, $result->scheduleId());
-        $this->assertTrue($result->isWorking());
-    }
-
-    public function test_non_work_day_and_holiday_become_day_off(): void
-    {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $this->makeHoliday($this->company, '2026-03-03', 'Libur Uji');
-        $employee = $this->employee();
-
-        $saturday = $this->resolver->resolve($employee, '2026-03-07');
-        $this->assertSame('day_off', $saturday->status);
-        $this->assertSame('non_work_day', $saturday->reason);
-        $this->assertSame('default', $saturday->source);
-
-        $holiday = $this->resolver->resolve($employee, '2026-03-03');
-        $this->assertSame('day_off', $holiday->status);
-        $this->assertSame('holiday', $holiday->reason);
-        $this->assertSame('Libur Uji', $holiday->holidayName);
-        $this->assertSame($default->id, $holiday->scheduleId());
-    }
-
-    public function test_individual_beats_group_and_group_beats_default(): void
-    {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $forGroup = $this->makeShift($this->company, 'Kelompok');
-        $forEmployee = $this->makeShift($this->company, 'Individu');
-        $employee = $this->employee();
-        $group = $this->makeGroup($this->company);
-        $this->addMember($group->id, $employee->id);
-
-        $this->assertSame('default', $this->resolver->resolve($employee, '2026-03-02')->source);
-
-        $this->makeAssignment($this->company, $forGroup, null, $group->id, '2026-01-01');
-        $result = $this->resolver->resolve($employee, '2026-03-02');
-        $this->assertSame('group', $result->source);
-        $this->assertSame($forGroup->id, $result->scheduleId());
-
-        $this->makeAssignment($this->company, $forEmployee, $employee->id, null, '2026-01-01');
-        $result = $this->resolver->resolve($employee, '2026-03-02');
-        $this->assertSame('individual', $result->source);
-        $this->assertSame($forEmployee->id, $result->scheduleId());
-    }
-
-    public function test_latest_group_assignment_wins_then_highest_id(): void
-    {
-        $this->makeShift($this->company, 'Default', default: true);
-        $employee = $this->employee();
-        $s1 = $this->makeShift($this->company, 'S1');
-        $s2 = $this->makeShift($this->company, 'S2');
-        $s3 = $this->makeShift($this->company, 'S3');
-        $g1 = $this->makeGroup($this->company, 'G1');
-        $g2 = $this->makeGroup($this->company, 'G2');
-        $g3 = $this->makeGroup($this->company, 'G3');
-        foreach ([$g1, $g2, $g3] as $group) {
-            $this->addMember($group->id, $employee->id);
+        if ($schedule !== null) {
+            $this->assignSchedule($id, $schedule);
         }
 
-        $this->makeAssignment($this->company, $s1, null, $g1->id, '2026-01-01');
-        $this->makeAssignment($this->company, $s2, null, $g2->id, '2026-02-01');
+        if ($override !== []) {
+            DB::table('employees')->where('id', $id)->update($override);
+        }
 
-        $this->assertSame($s2->id, $this->resolver->resolve($employee, '2026-03-02')->scheduleId()); // mulai paling baru
-
-        $this->makeAssignment($this->company, $s3, null, $g3->id, '2026-02-01');
-
-        $this->assertSame($s3->id, $this->resolver->resolve($employee, '2026-03-02')->scheduleId()); // sama-sama mulai 1 Feb, ID lebih besar
+        return Employee::withoutGlobalScopes()->findOrFail($id);
     }
 
-    public function test_assignment_boundaries_are_inclusive(): void
+    private function week(Employee $employee, string $from = '2026-12-07', string $to = '2026-12-13'): array
     {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $special = $this->makeShift($this->company, 'Khusus');
-        $employee = $this->employee();
-        $this->makeAssignment($this->company, $special, $employee->id, null, '2026-03-03', '2026-03-05');
-
-        $this->assertSame($default->id, $this->resolver->resolve($employee, '2026-03-02')->scheduleId());
-        $this->assertSame($special->id, $this->resolver->resolve($employee, '2026-03-03')->scheduleId());
-        $this->assertSame($special->id, $this->resolver->resolve($employee, '2026-03-05')->scheduleId());
-        $this->assertSame($default->id, $this->resolver->resolve($employee, '2026-03-06')->scheduleId());
+        return $this->resolver->resolveRange(collect([$employee]), $from, $to)[$employee->id];
     }
 
-    public function test_roster_beats_everything_including_holiday_and_non_work_day(): void
+    public function test_office_employee_follows_the_weekly_pattern(): void
     {
-        $this->makeShift($this->company, 'Default', default: true);
-        $special = $this->makeShift($this->company, 'Khusus');
-        $this->makeHoliday($this->company, '2026-03-03', 'Libur Uji');
-        $employee = $this->employee();
-        $this->makeAssignment($this->company, $special, $employee->id, null, '2026-01-01');
+        $office = $this->makeOffice($this->company); // Senin sampai Sabtu 08:00-17:00
+        $week = $this->week($this->employee('K001', $office));
 
-        $this->roster($employee, '2026-03-03', $special->id); // hari libur nasional
-        $this->roster($employee, '2026-03-07', $special->id); // Sabtu
-        $this->roster($employee, '2026-03-02', null);          // libur karena roster
+        $this->assertCount(7, $week);
 
-        $holiday = $this->resolver->resolve($employee, '2026-03-03');
-        $this->assertSame('shift', $holiday->status);
-        $this->assertSame('roster', $holiday->source);
+        foreach (['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'] as $date) {
+            $result = $week[$date];
+            $this->assertTrue($result->isWorking(), $date);
+            $this->assertSame(ResolvedShift::SOURCE_OFFICE, $result->source);
+            $this->assertSame($office->id, $result->scheduleId());
+            $this->assertSame('08:00', $result->day->hm('start_time'));
+            $this->assertSame('17:00', $result->day->hm('end_time'));
+            $this->assertSame(480, $result->day->work_minutes);
+        }
 
-        $this->assertSame('shift', $this->resolver->resolve($employee, '2026-03-07')->status);
-
-        $off = $this->resolver->resolve($employee, '2026-03-02');
-        $this->assertSame('day_off', $off->status);
-        $this->assertSame('roster', $off->reason);
-        $this->assertSame('roster', $off->source);
+        $sunday = $week['2026-12-13'];
+        $this->assertSame(ResolvedShift::DAY_OFF, $sunday->status);
+        $this->assertSame('non_work_day', $sunday->reason);
+        $this->assertFalse($sunday->isWorking());
+        $this->assertSame($office->id, $sunday->scheduleId());
     }
 
-    public function test_dates_outside_employment_have_no_schedule(): void
+    public function test_national_holiday_turns_an_office_work_day_into_a_day_off(): void
     {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $employee = $this->employee();
-        DB::table('employees')->where('id', $employee->id)->update(['start_date' => '2026-03-10', 'end_date' => '2026-03-20']);
-        $employee = $this->employeeModel($employee->id);
-        $this->roster($employee, '2026-03-09', $default->id);
+        $this->insertHoliday($this->company, '2026-12-09', 'Hari Raya', $this->owner->id);
+        $result = $this->week($this->employee('K001', $this->makeOffice($this->company)))['2026-12-09'];
 
-        $before = $this->resolver->resolve($employee, '2026-03-09');
-        $this->assertSame('none', $before->status);
-        $this->assertSame('not_employed', $before->reason);
-
-        $this->assertSame('shift', $this->resolver->resolve($employee, '2026-03-10')->status);
-        $this->assertSame('shift', $this->resolver->resolve($employee, '2026-03-20')->status);
-        $this->assertSame('not_employed', $this->resolver->resolve($employee, '2026-03-23')->reason);
-    }
-
-    public function test_no_schedule_when_company_has_no_default(): void
-    {
-        $employee = $this->employee();
-
-        $result = $this->resolver->resolve($employee, '2026-03-02');
-
-        $this->assertSame('none', $result->status);
-        $this->assertSame('no_schedule', $result->reason);
+        $this->assertSame(ResolvedShift::DAY_OFF, $result->status);
+        $this->assertSame('holiday', $result->reason);
+        $this->assertSame('Hari Raya', $result->holidayName);
         $this->assertFalse($result->isWorking());
     }
 
-    public function test_data_from_other_company_never_leaks(): void
+    public function test_holiday_of_another_company_is_ignored(): void
     {
         $other = $this->createCompany('PT B');
-        $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $this->makeShift($other, 'Default B', default: true);
-        $this->makeHoliday($other, '2026-03-02', 'Libur B');
-        $employee = $this->employee();
+        $this->createOwner($other, 'owner@b.test');
+        $this->insertHoliday($other, '2026-12-09', 'Milik B');
 
-        // Perusahaan A belum punya shift default: shift default perusahaan B tidak boleh terpakai
-        $this->assertSame('none', $this->resolver->resolve($employee, '2026-03-02')->status);
-
-        $mine = $this->makeShift($this->company, 'Default A', default: true);
-        $result = $this->resolver->resolve($employee, '2026-03-02');
-
-        $this->assertSame('shift', $result->status); // libur milik B tidak berlaku
-        $this->assertSame($mine->id, $result->scheduleId());
-        $this->assertNotNull($otherOwner);
+        $this->assertTrue($this->week($this->employee('K001', $this->makeOffice($this->company)))['2026-12-09']->isWorking());
     }
 
-    public function test_range_matches_single_results_and_uses_a_fixed_number_of_queries(): void
+    public function test_employee_without_a_schedule_has_none(): void
     {
-        $default = $this->makeShift($this->company, 'Default', default: true);
-        $special = $this->makeShift($this->company, 'Khusus');
-        $this->makeHoliday($this->company, '2026-03-17', 'Libur Uji');
-        $group = $this->makeGroup($this->company);
+        $result = $this->week($this->employee())['2026-12-07'];
 
-        $employees = collect();
-        foreach (['K001', 'K002', 'K003', 'K004', 'K005'] as $code) {
-            $employee = $this->employee($code);
-            $this->addMember($group->id, $employee->id);
-            $employees->push($employee);
+        $this->assertSame(ResolvedShift::NONE, $result->status);
+        $this->assertSame('no_schedule', $result->reason);
+        $this->assertNull($result->scheduleId());
+        $this->assertFalse($result->isWorking());
+    }
+
+    public function test_dates_outside_the_employment_period_are_not_employed(): void
+    {
+        $office = $this->makeOffice($this->company);
+        $week = $this->week($this->employee('K001', $office, ['start_date' => '2026-12-09', 'end_date' => '2026-12-11']));
+
+        foreach (['2026-12-07', '2026-12-08', '2026-12-12', '2026-12-13'] as $date) {
+            $this->assertSame(ResolvedShift::NONE, $week[$date]->status, $date);
+            $this->assertSame('not_employed', $week[$date]->reason, $date);
         }
 
-        $this->makeAssignment($this->company, $special, null, $group->id, '2026-03-10', '2026-03-12');
-        $this->roster($employees[0], '2026-03-05', null);
+        foreach (['2026-12-09', '2026-12-10', '2026-12-11'] as $date) {
+            $this->assertTrue($week[$date]->isWorking(), $date);
+        }
+    }
 
-        DB::flushQueryLog();
+    public function test_shift_employee_uses_only_the_approved_per_date_schedule(): void
+    {
+        $morning = $this->makeShiftHours($this->company, 'Pagi');
+        $night = $this->makeShiftHours($this->company, 'Malam', '22:00', '06:00', '01:00', '02:00');
+        $employee = $this->employee('K001', $morning);
+
+        $this->insertHoliday($this->company, '2026-12-10', 'Cuti Bersama', $this->owner->id);
+        $this->insertHoliday($this->company, '2026-12-11', 'Libur Khusus', $this->owner->id);
+        $this->insertEmployeeShift($this->company, $employee->id, '2026-12-07', $morning->id, $this->owner->id);
+        $this->insertEmployeeShift($this->company, $employee->id, '2026-12-08', null, $this->owner->id);          // Off
+        $this->insertEmployeeShift($this->company, $employee->id, '2026-12-11', $night->id, $this->owner->id);   // isian eksplisit di hari libur
+
+        $week = $this->week($employee);
+
+        $working = $week['2026-12-07'];
+        $this->assertTrue($working->isWorking());
+        $this->assertSame(ResolvedShift::SOURCE_SHIFT, $working->source);
+        $this->assertSame($morning->id, $working->scheduleId());
+        $this->assertSame(420, $working->day->work_minutes);
+
+        $off = $week['2026-12-08'];
+        $this->assertSame(ResolvedShift::DAY_OFF, $off->status);
+        $this->assertSame('shift_off', $off->reason);
+
+        $this->assertSame(ResolvedShift::NONE, $week['2026-12-09']->status); // belum dijadwalkan
+        $this->assertSame('no_schedule', $week['2026-12-09']->reason);
+
+        $holiday = $week['2026-12-10'];                                      // libur nasional tanpa isian
+        $this->assertSame('holiday', $holiday->reason);
+        $this->assertSame('Cuti Bersama', $holiday->holidayName);
+
+        $override = $week['2026-12-11'];                                     // isian eksplisit menang atas hari libur
+        $this->assertTrue($override->isWorking());
+        $this->assertSame($night->id, $override->scheduleId());
+        $this->assertTrue($override->day->crosses_midnight);
+        $this->assertSame(420, $override->day->work_minutes);
+    }
+
+    public function test_range_resolves_many_employees_with_a_constant_number_of_queries(): void
+    {
+        $office = $this->makeOffice($this->company);
+        $shift = $this->makeShiftHours($this->company);
+        $first = $this->employee('K001', $office);
+
         DB::enableQueryLog();
+        $this->resolver->resolveRange(collect([$first]), '2026-12-07', '2026-12-13');
+        $single = count(DB::getQueryLog());
 
-        $range = $this->resolver->resolveRange($employees, '2026-03-01', '2026-03-31');
-
-        $queries = count(DB::getQueryLog());
+        $many = collect([$first, $this->employee('K002', $office), $this->employee('K003', $shift), $this->employee('K004')]);
+        DB::flushQueryLog();
+        $result = $this->resolver->resolveRange($many, '2026-12-07', '2026-12-13');
+        $multiple = count(DB::getQueryLog());
         DB::disableQueryLog();
 
-        $this->assertLessThanOrEqual(9, $queries, "Jumlah query harus tetap (dipakai {$queries}).");
-        $this->assertCount(5, $range);
-        $this->assertCount(31, $range[$employees[0]->id]);
+        $this->assertSame($single, $multiple);
+        $this->assertCount(4, $result);
 
-        foreach (['2026-03-05', '2026-03-11', '2026-03-17', '2026-03-22'] as $date) {
-            $single = $this->resolver->resolve($employees[0], $date);
-            $batch = $range[$employees[0]->id][$date];
-
-            $this->assertSame($single->status, $batch->status);
-            $this->assertSame($single->source, $batch->source);
-            $this->assertSame($single->reason, $batch->reason);
-            $this->assertSame($single->scheduleId(), $batch->scheduleId());
+        foreach ($result as $byDate) {
+            $this->assertCount(7, $byDate);
         }
 
-        $this->assertSame($special->id, $range[$employees[1]->id]['2026-03-11']->scheduleId());
-        $this->assertSame('roster', $range[$employees[0]->id]['2026-03-05']->reason);
-        $this->assertSame('holiday', $range[$employees[2]->id]['2026-03-17']->reason);
-        $this->assertSame($default->id, $range[$employees[3]->id]['2026-03-18']->scheduleId());
+        $this->assertTrue($result[$many[1]->id]['2026-12-07']->isWorking());
+        $this->assertSame('no_schedule', $result[$many[2]->id]['2026-12-07']->reason);
+        $this->assertSame('no_schedule', $result[$many[3]->id]['2026-12-07']->reason);
     }
 
-    public function test_invalid_input_is_rejected(): void
+    public function test_resolve_returns_a_single_day(): void
     {
-        $this->makeShift($this->company, 'Default', default: true);
-        $employee = $this->employee();
+        $office = $this->makeOffice($this->company);
+        $employee = $this->employee('K001', $office);
 
-        $this->assertSame([], $this->resolver->resolveRange(collect(), '2026-03-01', '2026-03-31'));
+        $this->assertTrue($this->resolver->resolve($employee, '2026-12-07')->isWorking());
+        $this->assertSame('non_work_day', $this->resolver->resolve($employee, '2026-12-13')->reason);
+    }
 
-        try {
-            $this->resolver->resolveRange(collect([$employee]), '2026-03-31', '2026-03-01');
-            $this->fail('Rentang terbalik seharusnya ditolak.');
-        } catch (InvalidArgumentException) {
-            $this->addToAssertionCount(1);
-        }
-
-        try {
-            $this->resolver->resolveRange(collect([$employee]), '2026-01-01', '2027-12-31');
-            $this->fail('Rentang terlalu panjang seharusnya ditolak.');
-        } catch (InvalidArgumentException) {
-            $this->addToAssertionCount(1);
-        }
+    public function test_empty_collection_and_mixed_companies_and_bad_ranges(): void
+    {
+        $this->assertSame([], $this->resolver->resolveRange(collect(), '2026-12-07', '2026-12-13'));
 
         $other = $this->createCompany('PT B');
-        $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $foreign = $this->employeeModel($this->insertEmployee($other, $otherOwner, 'K001'));
+        $foreign = Employee::withoutGlobalScopes()->findOrFail($this->insertEmployee($other, $this->createOwner($other, 'owner@b.test'), 'K001', true));
 
-        $this->expectException(LogicException::class);
-        $this->resolver->resolveRange(collect([$employee, $foreign]), '2026-03-01', '2026-03-02');
+        try {
+            $this->resolver->resolveRange(collect([$this->employee(), $foreign]), '2026-12-07', '2026-12-07');
+            $this->fail('Seharusnya melempar LogicException.');
+        } catch (LogicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $employee = $this->employee('K002');
+
+        foreach ([['abc', '2026-12-07'], ['2026-12-10', '2026-12-07'], ['2026-01-01', '2027-02-05']] as [$from, $to]) {
+            try {
+                $this->resolver->resolveRange(collect([$employee]), $from, $to);
+                $this->fail("Rentang {$from} sampai {$to} seharusnya ditolak.");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        // 400 hari masih diterima
+        $this->assertCount(400, $this->resolver->resolveRange(collect([$employee]), '2026-01-01', '2027-02-04')[$employee->id]);
     }
 }

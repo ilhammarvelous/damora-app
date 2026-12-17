@@ -6,7 +6,9 @@ use App\Enums\AuditAction;
 use App\Models\Location;
 use App\Models\User;
 use App\Services\AuditLogger;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 final class CreateLocation
 {
@@ -17,22 +19,21 @@ final class CreateLocation
      */
     public function execute(User $actor, array $data): Location
     {
-        return DB::transaction(function () use ($actor, $data) {
-            $location = new Location();
-            $location->fill($data);
-            $location->forceFill([
-                'company_id' => $actor->company_id, // selalu dari pengguna yang login
-                'is_active' => true,
-            ])->save();
+        try {
+            return DB::transaction(function () use ($actor, $data) {
+                $location = new Location();
+                $location->fill(Location::attributesFromInput($data));
+                $location->forceFill([
+                    'company_id' => $actor->company_id, // selalu dari pengguna yang login
+                    'is_active' => true,
+                ])->save();
 
-            $this->audit->record(
-                $actor,
-                AuditAction::CREATE,
-                $location,
-                new: $location->only(['name', 'address', 'latitude', 'longitude', 'radius_m', 'is_active']),
-            );
+                $this->audit->record($actor, AuditAction::CREATE, $location, new: $location->auditSnapshot());
 
-            return $location;
-        });
+                return $location;
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => 'Nama kantor sudah dipakai di perusahaan Anda.']);
+        }
     }
 }

@@ -14,7 +14,7 @@ class EmployeePhotoController extends Controller
     {
         Gate::authorize('view', $employee);
 
-        $file = $employee->facePhoto;
+        $file = $employee->photo;
         abort_if($file === null, 404);
 
         $disk = Storage::disk(FileStorage::DISK);

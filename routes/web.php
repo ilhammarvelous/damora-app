@@ -4,14 +4,23 @@ use App\Http\Controllers\LocationController;
 use App\Http\Controllers\WorkScheduleController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\EmployeePhotoController;
-use App\Http\Controllers\EmployeeGroupController;
+use App\Http\Controllers\EmployeeScheduleController;
 use App\Http\Controllers\HolidayController;
-use App\Http\Controllers\ScheduleAssignmentController;
-use App\Http\Controllers\ShiftRosterController;
-use App\Http\Controllers\AssignmentController;
+use App\Http\Controllers\ScheduleBoardController;
+use App\Http\Controllers\ShiftSubmissionController;
+use App\Http\Controllers\WorkScheduleEmployeeController;
 use App\Http\Controllers\LeaveAttachmentController;
 use App\Http\Controllers\LeaveRequestController;
 use App\Http\Controllers\LeaveTypeController;
+use App\Http\Controllers\DeductionRuleController;
+use App\Http\Controllers\OvertimeRuleController;
+use App\Http\Controllers\PayRateController;
+use App\Http\Controllers\LocationEmployeeController;
+use App\Http\Controllers\DepartmentController;
+use App\Http\Controllers\DivisionController;
+use App\Http\Controllers\EmploymentStatusController;
+use App\Http\Controllers\PositionController;
+use App\Http\Controllers\PositionEmployeeController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -35,59 +44,66 @@ Route::middleware('auth')->group(function () {
     Route::resource('lokasi-kantor', LocationController::class)
         ->parameters(['lokasi-kantor' => 'location'])
         ->names('locations')
-        ->only(['index', 'store', 'update']);
+        ->only(['index', 'store', 'update', 'destroy']);
 
-    Route::patch('lokasi-kantor/{location}/status', [LocationController::class, 'updateStatus'])
-        ->name('locations.status');
+    Route::patch('lokasi-kantor/{location}/status', [LocationController::class, 'updateStatus'])->name('locations.status');
 
-    Route::resource('shift-kerja', WorkScheduleController::class)
-        ->parameters(['shift-kerja' => 'workSchedule'])
-        ->names('work-schedules')
-        ->only(['index', 'store', 'update']);
+    Route::get('lokasi-kantor/{location}/karyawan', [LocationEmployeeController::class, 'index'])->name('locations.employees.index');
+    Route::get('lokasi-kantor/{location}/karyawan/calon', [LocationEmployeeController::class, 'candidates'])->name('locations.employees.candidates');
+    Route::post('lokasi-kantor/{location}/karyawan', [LocationEmployeeController::class, 'store'])->name('locations.employees.store');
+    Route::delete('lokasi-kantor/{location}/karyawan/{employee}', [LocationEmployeeController::class, 'destroy'])->name('locations.employees.destroy');
 
-    Route::patch('shift-kerja/{workSchedule}/status', [WorkScheduleController::class, 'updateStatus'])
-        ->name('work-schedules.status');
+    Route::resource('departemen', DepartmentController::class)
+        ->parameters(['departemen' => 'department'])->names('departments')->only(['index', 'store', 'update', 'destroy']);
+
+    Route::resource('jabatan', PositionController::class)
+        ->parameters(['jabatan' => 'position'])->names('positions')->only(['index', 'store', 'update', 'destroy']);
+
+    Route::get('jabatan/{position}/karyawan', [PositionEmployeeController::class, 'index'])->name('positions.employees.index');
+    Route::get('jabatan/{position}/karyawan/calon', [PositionEmployeeController::class, 'candidates'])->name('positions.employees.candidates');
+    Route::post('jabatan/{position}/karyawan', [PositionEmployeeController::class, 'store'])->name('positions.employees.store');
+    Route::delete('jabatan/{position}/karyawan/{employee}', [PositionEmployeeController::class, 'destroy'])->name('positions.employees.destroy');
+
+    Route::resource('status-karyawan', EmploymentStatusController::class)
+        ->parameters(['status-karyawan' => 'employmentStatus'])->names('employment-statuses')->only(['index', 'store', 'update', 'destroy']);
+
+    Route::resource('divisi', DivisionController::class)
+        ->parameters(['divisi' => 'division'])->names('divisions')->only(['index', 'store', 'update', 'destroy']);
 
     Route::resource('karyawan', EmployeeController::class)
         ->parameters(['karyawan' => 'employee'])
         ->names('employees')
-        ->only(['index', 'store', 'update']);
+        ->only(['index', 'show', 'store', 'update', 'destroy']);
 
     Route::patch('karyawan/{employee}/status', [EmployeeController::class, 'updateStatus'])->name('employees.status');
-    Route::post('karyawan/{employee}/foto-wajah', [EmployeeController::class, 'replaceFace'])->name('employees.face');
     Route::post('karyawan/{employee}/reset-kata-sandi', [EmployeeController::class, 'resetPassword'])->name('employees.password');
     Route::get('karyawan/{employee}/foto', EmployeePhotoController::class)->name('employees.photo');
+    Route::get('karyawan/{employee}/jadwal', EmployeeScheduleController::class)->name('employees.schedule');
+
+    // Jadwal Kerja (papan mingguan) dan pengajuan jadwal shift
+    Route::get('jadwal-kerja', [ScheduleBoardController::class, 'index'])->name('schedule-board.index');
+    Route::get('jadwal-kerja/ajukan', [ShiftSubmissionController::class, 'create'])->name('shift-submissions.create');
+    Route::post('jadwal-kerja/ajukan', [ShiftSubmissionController::class, 'store'])->name('shift-submissions.store');
+
+    // Persetujuan Jadwal Kerja
+    Route::get('persetujuan-jadwal', [ShiftSubmissionController::class, 'index'])->name('shift-submissions.index');
+    Route::get('persetujuan-jadwal/{shiftSubmission}', [ShiftSubmissionController::class, 'show'])->name('shift-submissions.show');
+    Route::post('persetujuan-jadwal/{shiftSubmission}/setujui', [ShiftSubmissionController::class, 'approve'])->name('shift-submissions.approve');
+    Route::post('persetujuan-jadwal/{shiftSubmission}/tolak', [ShiftSubmissionController::class, 'reject'])->name('shift-submissions.reject');
+
+    // Master Jam Kerja
+    Route::resource('jam-kerja', WorkScheduleController::class)
+        ->parameters(['jam-kerja' => 'workSchedule'])->names('work-schedules')->only(['index', 'store', 'update', 'destroy']);
+
+    Route::get('jam-kerja/{workSchedule}/karyawan', [WorkScheduleEmployeeController::class, 'index'])->name('work-schedules.employees.index');
+    Route::get('jam-kerja/{workSchedule}/karyawan/calon', [WorkScheduleEmployeeController::class, 'candidates'])->name('work-schedules.employees.candidates');
+    Route::post('jam-kerja/{workSchedule}/karyawan', [WorkScheduleEmployeeController::class, 'store'])->name('work-schedules.employees.store');
+    Route::delete('jam-kerja/{workSchedule}/karyawan/{employee}', [WorkScheduleEmployeeController::class, 'destroy'])->name('work-schedules.employees.destroy');
 
     Route::resource('hari-libur', HolidayController::class)
         ->parameters(['hari-libur' => 'holiday'])
         ->names('holidays')
         ->only(['index', 'store', 'update', 'destroy']);
-
-    Route::resource('kelompok-karyawan', EmployeeGroupController::class)
-        ->parameters(['kelompok-karyawan' => 'employeeGroup'])
-        ->names('employee-groups')
-        ->only(['index', 'store', 'update', 'destroy']);
-
-    Route::put('kelompok-karyawan/{employeeGroup}/anggota', [EmployeeGroupController::class, 'updateMembers'])
-        ->name('employee-groups.members');
-
-    Route::resource('penerapan-shift', ScheduleAssignmentController::class)
-        ->parameters(['penerapan-shift' => 'scheduleAssignment'])
-        ->names('schedule-assignments')
-        ->only(['index', 'store', 'destroy']);
-
-    Route::patch('penerapan-shift/{scheduleAssignment}/akhiri', [ScheduleAssignmentController::class, 'end'])
-        ->name('schedule-assignments.end');
-
-    Route::get('roster', [ShiftRosterController::class, 'index'])->name('rosters.index');
-    Route::put('roster', [ShiftRosterController::class, 'update'])->name('rosters.update');
-
-    Route::resource('penugasan', AssignmentController::class)
-        ->parameters(['penugasan' => 'assignment'])
-        ->names('assignments')
-        ->only(['index', 'store', 'update']);
-
-    Route::patch('penugasan/{assignment}/batalkan', [AssignmentController::class, 'cancel'])->name('assignments.cancel');
 
     Route::resource('jenis-izin', LeaveTypeController::class)
         ->parameters(['jenis-izin' => 'leaveType'])
@@ -104,4 +120,19 @@ Route::middleware('auth')->group(function () {
     Route::patch('izin/{leaveRequest}/keputusan', [LeaveRequestController::class, 'decide'])->name('leave-requests.decide');
     Route::patch('izin/{leaveRequest}/batalkan', [LeaveRequestController::class, 'cancel'])->name('leave-requests.cancel');
     Route::get('izin/{leaveRequest}/lampiran', LeaveAttachmentController::class)->name('leave-requests.attachment');
+
+    Route::resource('tarif-gaji', PayRateController::class)
+        ->parameters(['tarif-gaji' => 'payRate'])
+        ->names('pay-rates')
+        ->only(['index', 'store', 'destroy']);
+
+    Route::resource('aturan-lembur', OvertimeRuleController::class)
+        ->parameters(['aturan-lembur' => 'overtimeRule'])
+        ->names('overtime-rules')
+        ->only(['index', 'store', 'destroy']);
+
+    Route::resource('aturan-potongan', DeductionRuleController::class)
+        ->parameters(['aturan-potongan' => 'deductionRule'])
+        ->names('deduction-rules')
+        ->only(['index', 'store', 'destroy']);
 });

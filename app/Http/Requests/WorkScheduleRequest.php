@@ -2,83 +2,132 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\WorkScheduleType;
+use App\Models\WorkSchedule;
+use App\Rules\UniqueNamePerCompany;
+use App\Support\WorkTime;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
-abstract class WorkScheduleRequest extends FormRequest
+class WorkScheduleRequest extends FormRequest
 {
-    // Batas ini juga ada di frontend: features/work-schedules/constants.js
-    public const MAX_TOLERANCE_MINUTES = 120;
-    public const MAX_OPEN_MINUTES = 240;
+    public function authorize(): bool
+    {
+        $schedule = $this->route('workSchedule');
+
+        return $schedule !== null
+            ? $this->user()->can('update', $schedule)
+            : $this->user()->can('create', WorkSchedule::class);
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('name'))) {
+            $this->merge(['name' => preg_replace('/\s+/', ' ', trim($this->input('name')))]);
+        }
+    }
+
+    private function scheduleType(): ?WorkScheduleType
+    {
+        return $this->route('workSchedule')?->type ?? WorkScheduleType::tryFrom((string) $this->input('type'));
+    }
+
+    /** @return array<string, mixed> aturan satu baris jam; $prefix kosong (Shift) atau "days.*." (Office) */
+    private function dayRules(string $prefix): array
+    {
+        return [
+            $prefix.'check_in_open_minutes' => ['required', 'integer', 'between:0,240'],
+            $prefix.'start_time' => ['required', 'date_format:H:i'],
+            $prefix.'late_tolerance_minutes' => ['required', 'integer', 'between:0,120'],
+            $prefix.'end_time' => ['required', 'date_format:H:i'],
+            $prefix.'break_start_time' => ['nullable', 'date_format:H:i'],
+            $prefix.'break_end_time' => ['nullable', 'date_format:H:i'],
+        ];
+    }
 
     /**
      * @return array<string, mixed>
      */
     public function rules(): array
     {
-        return [
+        $creating = $this->route('workSchedule') === null;
+
+        $rules = [
             'name' => [
                 'required', 'string', 'max:100',
-                Rule::unique('work_schedules', 'name')
-                    ->where('company_id', $this->user()->company_id)
-                    ->ignore($this->route('workSchedule')),
+                new UniqueNamePerCompany('work_schedules', (int) $this->user()->company_id, 'Nama jam kerja sudah dipakai di perusahaan Anda.', $this->route('workSchedule')?->id),
             ],
-            'shift_code' => ['nullable', 'string', 'max:20'],
-            'clock_in_time' => ['required', 'date_format:H:i'],
-            'clock_out_time' => ['required', 'date_format:H:i', 'different:clock_in_time'],
-            'break_start_time' => ['nullable', 'date_format:H:i', 'required_with:break_end_time'],
-            'break_end_time' => ['nullable', 'date_format:H:i', 'required_with:break_start_time'],
-            'late_tolerance_minutes' => ['required', 'integer', 'between:0,'.self::MAX_TOLERANCE_MINUTES],
-            'clock_in_opens_minutes_before' => ['required', 'integer', 'between:0,'.self::MAX_OPEN_MINUTES],
-            'work_days' => ['required', 'array', 'min:1'],
-            'work_days.*' => ['integer', 'between:1,7', 'distinct'],
-            'is_default' => ['required', 'boolean'],
         ];
+
+        if ($creating) {
+            $rules['type'] = ['required', Rule::enum(WorkScheduleType::class)];
+        }
+
+        if ($this->scheduleType() === WorkScheduleType::OFFICE) {
+            return $rules + [
+                'days' => ['required', 'array', 'size:7'],
+                'days.*.day_of_week' => ['required', 'integer', 'between:1,7', 'distinct'],
+                'days.*.is_active' => ['required', 'boolean'],
+            ] + $this->dayRules('days.*.');
+        }
+
+        return $rules + $this->dayRules('');
     }
 
-    /**
-     * Istirahat harus berada di dalam shift (mendukung shift yang melewati tengah malam).
-     * Aturannya sama dengan CHECK work_schedules_order_chk, sehingga basis data tidak pernah menolaknya.
-     */
     public function after(): array
     {
-        return [
-            function (Validator $validator) {
-                if ($validator->errors()->isNotEmpty() || ! $this->filled('break_start_time')) {
-                    return;
+        return [function (Validator $validator) {
+            $type = $this->scheduleType();
+            $errors = $validator->errors();
+
+            if ($type === null) {
+                return;
+            }
+
+            // Baris yang diperiksa: kunci galat => data
+            $rows = $type === WorkScheduleType::OFFICE
+                ? collect((array) $this->input('days'))->mapWithKeys(fn ($day, $i) => ["days.{$i}." => (array) $day])->all()
+                : ['' => $this->all()];
+
+            foreach ($rows as $prefix => $row) {
+                $start = $row['start_time'] ?? null;
+                $end = $row['end_time'] ?? null;
+                $breakStart = filled($row['break_start_time'] ?? null) ? $row['break_start_time'] : null;
+                $breakEnd = filled($row['break_end_time'] ?? null) ? $row['break_end_time'] : null;
+
+                if (! is_string($start) || ! is_string($end) || $errors->has($prefix.'start_time') || $errors->has($prefix.'end_time')) {
+                    continue;
                 }
 
-                $in = $this->minutes($this->input('clock_in_time'));
-                $out = $this->minutes($this->input('clock_out_time'));
-                if ($out < $in) {
-                    $out += 1440;
+                if ($start === $end) {
+                    $errors->add($prefix.'end_time', 'Jam selesai tidak boleh sama dengan jam mulai.');
+                    continue;
                 }
 
-                $start = $this->minutes($this->input('break_start_time'));
-                $end = $this->minutes($this->input('break_end_time'));
-                if ($start < $in) {
-                    $start += 1440;
-                }
-                if ($end < $in) {
-                    $end += 1440;
+                if (($breakStart === null) !== ($breakEnd === null)) {
+                    $errors->add($prefix.'break_end_time', 'Isi jam mulai dan jam selesai istirahat, atau kosongkan keduanya.');
+                    continue;
                 }
 
-                if (! ($in < $start && $start < $end && $end < $out)) {
-                    $validator->errors()->add(
-                        'break_start_time',
-                        'Jam istirahat harus berada di antara jam masuk dan jam pulang, dan jam selesai harus setelah jam mulai.',
-                    );
+                if ($breakStart !== null && ! $errors->has($prefix.'break_start_time') && ! $errors->has($prefix.'break_end_time')) {
+                    if (! WorkTime::breakFits($start, $end, $breakStart, $breakEnd)) {
+                        $errors->add($prefix.'break_end_time', 'Jam istirahat harus berada di dalam jam kerja.');
+                    } elseif (WorkTime::workMinutes($start, $end, $breakStart, $breakEnd) <= 0) {
+                        $errors->add($prefix.'break_end_time', 'Jam istirahat tidak boleh menghabiskan seluruh jam kerja.');
+                    }
                 }
-            },
-        ];
-    }
+            }
 
-    private function minutes(string $time): int
-    {
-        [$hour, $minute] = array_map('intval', explode(':', $time));
+            // Office: minimal satu hari aktif
+            if ($type === WorkScheduleType::OFFICE && ! $errors->has('days')) {
+                $anyActive = collect((array) $this->input('days'))->contains(fn ($day) => filter_var($day['is_active'] ?? false, FILTER_VALIDATE_BOOLEAN));
 
-        return $hour * 60 + $minute;
+                if (! $anyActive) {
+                    $errors->add('days', 'Aktifkan minimal satu hari kerja.');
+                }
+            }
+        }];
     }
 
     /**
@@ -87,17 +136,14 @@ abstract class WorkScheduleRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'name' => 'nama shift',
-            'shift_code' => 'kode shift',
-            'clock_in_time' => 'jam masuk',
-            'clock_out_time' => 'jam pulang',
-            'break_start_time' => 'jam mulai istirahat',
-            'break_end_time' => 'jam selesai istirahat',
-            'late_tolerance_minutes' => 'toleransi terlambat',
-            'clock_in_opens_minutes_before' => 'waktu absen dibuka',
-            'work_days' => 'hari kerja',
-            'work_days.*' => 'hari kerja',
-            'is_default' => 'shift default',
+            'name' => 'nama', 'type' => 'tipe jam kerja', 'days' => 'hari',
+            'days.*.day_of_week' => 'hari', 'days.*.is_active' => 'status hari',
+            'check_in_open_minutes' => 'batas awal presensi', 'days.*.check_in_open_minutes' => 'batas awal presensi',
+            'start_time' => 'jam kerja mulai', 'days.*.start_time' => 'jam kerja mulai',
+            'late_tolerance_minutes' => 'batas akhir presensi', 'days.*.late_tolerance_minutes' => 'batas akhir presensi',
+            'end_time' => 'jam kerja selesai', 'days.*.end_time' => 'jam kerja selesai',
+            'break_start_time' => 'istirahat mulai', 'days.*.break_start_time' => 'istirahat mulai',
+            'break_end_time' => 'istirahat selesai', 'days.*.break_end_time' => 'istirahat selesai',
         ];
     }
 
@@ -108,15 +154,14 @@ abstract class WorkScheduleRequest extends FormRequest
     {
         return [
             'required' => ':attribute wajib diisi.',
-            'required_with' => ':attribute wajib diisi bila jam istirahat lainnya diisi.',
             'max' => ':attribute maksimal :max karakter.',
-            'unique' => ':attribute sudah dipakai di perusahaan Anda.',
             'integer' => ':attribute harus berupa bilangan bulat.',
             'between' => ':attribute harus di antara :min dan :max.',
-            'date_format' => ':attribute harus berformat jam:menit, contoh 07:30.',
-            'clock_out_time.different' => 'Jam pulang tidak boleh sama dengan jam masuk.',
-            'work_days.required' => 'Pilih minimal satu hari kerja.',
-            'work_days.min' => 'Pilih minimal satu hari kerja.',
+            'date_format' => ':attribute harus berformat jam:menit (contoh 08:00).',
+            'enum' => ':attribute tidak valid.',
+            'boolean' => ':attribute tidak valid.',
+            'size' => ':attribute harus berisi tujuh hari.',
+            'distinct' => 'Ada hari yang terisi dua kali.',
         ];
     }
 }

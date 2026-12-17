@@ -19,20 +19,20 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(ImageManager::class, fn () => new ImageManager(new GdDriver()));
 
-        $this->app->bind(FaceRecognizer::class, function () {
-            $driver = config('face.driver');
+        // $this->app->bind(FaceRecognizer::class, function () {
+        //     $driver = config('face.driver');
 
-            if ($driver === 'fake') {
-                if (app()->isProduction()) {
-                    throw new RuntimeException('Driver pengenalan wajah "fake" tidak boleh dipakai di produksi.');
-                }
+        //     if ($driver === 'fake') {
+        //         if (app()->isProduction()) {
+        //             throw new RuntimeException('Driver pengenalan wajah "fake" tidak boleh dipakai di produksi.');
+        //         }
 
-                return new FakeFaceRecognizer();
-            }
+        //         return new FakeFaceRecognizer();
+        //     }
 
-            // Driver layanan wajah sungguhan ditambahkan di sini nanti
-            throw new RuntimeException("Driver pengenalan wajah \"{$driver}\" belum tersedia.");
-        });
+        //     // Driver layanan wajah sungguhan ditambahkan di sini nanti
+        //     throw new RuntimeException("Driver pengenalan wajah \"{$driver}\" belum tersedia.");
+        // });
     }
 
     /**

@@ -3,10 +3,10 @@
 namespace App\Models;
 
 use App\Enums\AccountStatus;
+use App\Enums\EmergencyRelationship;
 use App\Enums\EmployeeCategory;
-use App\Enums\FilePurpose;
-use App\Enums\UserRole;
 use App\Models\Concerns\BelongsToCompany;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,20 +15,30 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
-use LogicException;
 
-// company_id, user_id, status, dan seluruh kolom wajah sengaja tidak fillable: diisi lewat Action
+// company_id, user_id, status, end_date, dan photo_file_id diisi lewat Action, tidak dari input.
+// Kolom relasi (department_id dan seterusnya) divalidasi milik perusahaan yang sama
+// dan dijaga ulang oleh kunci tamu komposit di basis data.
 #[Fillable([
-    'employee_code', 'full_name', 'phone', 'email', 'job_title',
-    'category', 'start_date', 'end_date',
+    'employee_code', 'full_name', 'phone', 'email', 'category', 'level',
+    'department_id', 'division_id', 'position_id', 'employment_status_id', 'work_schedule_id',
+    'start_date', 'position_start_date', 'contract_start_date', 'contract_end_date',
+    'birth_place', 'birth_date', 'gender', 'religion', 'blood_type',
+    'family_card_number', 'national_id_number', 'address', 'domicile_city', 'id_card_city',
+    'marital_status', 'last_education', 'school_name', 'major', 'gpa', 'entry_year', 'graduation_year',
+    'tax_number', 'bank_name', 'bank_account_number', 'bank_account_holder',
 ])]
-#[Hidden(['face_embedding'])]
+#[Hidden(['family_card_number', 'national_id_number', 'tax_number', 'bank_account_number'])]
 class Employee extends Model
 {
     use BelongsToCompany;
 
-    // Masa simpan foto referensi lama setelah diganti atau dicabut
-    public const FACE_RETENTION_MONTHS = 12;
+    // Masa simpan foto lama setelah diganti atau dihapus
+    public const PHOTO_RETENTION_MONTHS = 12;
+
+    // Batas hari untuk tab "Baru" dan "Akan Berakhir"
+    public const NEW_WITHIN_DAYS = 30;
+    public const ENDING_WITHIN_DAYS = 30;
 
     /**
      * @return array<string, mixed>
@@ -40,29 +50,63 @@ class Employee extends Model
             'status' => AccountStatus::class,
             'start_date' => 'date',
             'end_date' => 'date',
-            'face_embedding' => 'encrypted:array',
-            'face_enrolled_at' => 'datetime',
-            'face_consent_at' => 'datetime', // tidak dipakai saat ini, kolom dibiarkan kosong
+            'position_start_date' => 'date',
+            'contract_start_date' => 'date',
+            'contract_end_date' => 'date',
+            'birth_date' => 'date',
+            'gpa' => 'decimal:2',
+            'entry_year' => 'integer',
+            'graduation_year' => 'integer',
+            'family_card_number' => 'encrypted',
+            'national_id_number' => 'encrypted',
+            'tax_number' => 'encrypted',
+            'bank_account_number' => 'encrypted',
         ];
     }
 
     public function scopeActive(Builder $query): Builder
     {
-        return $query->where('status', AccountStatus::ACTIVE);
+        return $query->where('employees.status', AccountStatus::ACTIVE->value);
     }
 
     /**
-     * Kolom untuk halaman daftar. Sengaja tanpa face_embedding agar data biometrik
-     * tidak ikut diambil dari database.
+     * Kolom untuk daftar dan modul lain. Sengaja tanpa data pribadi sensitif
+     * (KTP, KK, NPWP, rekening) agar tidak ikut terambil dari basis data.
      */
     public function scopeListing(Builder $query): Builder
     {
         return $query->select([
-            'employees.id', 'employees.company_id', 'employees.user_id', 'employees.employee_code',
-            'employees.full_name', 'employees.phone', 'employees.email', 'employees.job_title',
-            'employees.category', 'employees.start_date', 'employees.end_date', 'employees.status',
-            'employees.face_photo_file_id', 'employees.face_enrolled_at',
+            'employees.id', 'employees.company_id', 'employees.user_id', 'employees.photo_file_id',
+            'employees.department_id', 'employees.division_id', 'employees.position_id',
+            'employees.employment_status_id', 'employees.work_schedule_id',
+            'employees.employee_code', 'employees.full_name', 'employees.phone', 'employees.email',
+            'employees.category', 'employees.start_date', 'employees.end_date',
+            'employees.contract_start_date', 'employees.contract_end_date',
+            'employees.status', 'employees.created_at',
         ]);
+    }
+
+    // Tab daftar karyawan: aktif, nonaktif, baru, akan_berakhir
+    public function scopeInTab(Builder $query, string $tab, string $today): Builder
+    {
+        $date = CarbonImmutable::parse($today);
+        $active = AccountStatus::ACTIVE->value;
+
+        return match ($tab) {
+            'nonaktif' => $query->where('employees.status', '<>', $active),
+            'baru' => $query->where('employees.status', $active)
+                ->where('employees.start_date', '>=', $date->subDays(self::NEW_WITHIN_DAYS)->toDateString()),
+            // termasuk kontrak yang sudah lewat tanggal berakhirnya
+            'akan_berakhir' => $query->where('employees.status', $active)
+                ->whereNotNull('employees.contract_end_date')
+                ->where('employees.contract_end_date', '<=', $date->addDays(self::ENDING_WITHIN_DAYS)->toDateString()),
+            default => $query->where('employees.status', $active),
+        };
+    }
+
+    public function age(): ?int
+    {
+        return $this->birth_date?->age;
     }
 
     public function isFieldSales(): bool
@@ -70,144 +114,107 @@ class Employee extends Model
         return $this->category === EmployeeCategory::FIELD_SALES;
     }
 
-    public function hasFaceReference(): bool
-    {
-        return $this->face_photo_file_id !== null;
-    }
-
-    // Boleh absen hanya bila aktif, belum berhenti, dan punya referensi wajah.
+    // Boleh absen hanya bila aktif dan belum berhenti
     public function canAttend(): bool
     {
         return $this->status === AccountStatus::ACTIVE
-            && $this->hasFaceReference()
             && ($this->end_date === null || ! $this->end_date->isBefore(today()));
     }
 
+    /** @return list<int> */
+    public function locationIds(): array
+    {
+        return DB::table('location_employees')->where('employee_id', $this->id)->orderBy('location_id')
+            ->pluck('location_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /** @return array<string, string> hubungan => nomor telepon, hanya yang terisi, urut sesuai enum */
+    public function emergencyContactMap(): array
+    {
+        $rows = DB::table('employee_emergency_contacts')->where('employee_id', $this->id)->pluck('phone', 'relationship');
+        $map = [];
+
+        foreach (EmergencyRelationship::cases() as $case) {
+            if ($rows->has($case->value)) {
+                $map[$case->value] = (string) $rows[$case->value];
+            }
+        }
+
+        return $map;
+    }
+
     /**
-     * Membuat karyawan baru sekaligus dengan referensi wajahnya dalam SATU insert
-     * (database menolak karyawan aktif tanpa referensi: employees_face_required_chk).
-     * Panggil di dalam transaksi yang sama dengan pembuatan `users`, `files`, dan audit_logs.
+     * Salinan untuk catatan audit. Data sensitif hanya berupa sidik singkat,
+     * cukup untuk mendeteksi perubahan tanpa membuka isinya.
      *
-     * @param  array<string, mixed>  $attributes  isian formulir (sesuai #[Fillable])
-     * @param  float[]  $embedding
+     * @return array<string, mixed>
      */
-    public static function createWithFace(
-        array $attributes,
-        int $companyId,
-        User $account,
-        File $photo,
-        array $embedding,
-        string $modelVersion,
-        User $enrolledBy,
-    ): static {
-        if ((int) $account->company_id !== $companyId || $account->role !== UserRole::EMPLOYEE) {
-            throw new LogicException('Akun harus berperan karyawan dan milik perusahaan yang sama.');
-        }
-
-        $employee = new static($attributes);
-        $employee->assertValidFacePhoto($photo, $companyId);
-
-        $employee->forceFill([
-            'company_id' => $companyId,
-            'user_id' => $account->id,
-            'status' => AccountStatus::ACTIVE,
-            'face_photo_file_id' => $photo->id,
-            'face_embedding' => $embedding,
-            'face_model_version' => $modelVersion,
-            'face_enrolled_at' => now(),
-            'face_enrolled_by' => $enrolledBy->id,
-        ])->save();
-
-        return $employee;
-    }
-
-    /**
-     * Mengganti foto referensi. Foto lama dijadwalkan dihapus sesuai masa retensi.
-     *
-     * @param  float[]  $embedding
-     */
-    public function enrollFace(File $photo, array $embedding, string $modelVersion, User $enrolledBy): void
+    public function auditSnapshot(): array
     {
-        $this->assertValidFacePhoto($photo, $this->company_id);
+        $mask = fn ($value) => $value === null || $value === '' ? null : substr(hash_hmac('sha256', (string) $value, (string) config('app.key')), 0, 10);
+        $date = fn ($value) => $value?->toDateString();
 
-        DB::transaction(function () use ($photo, $embedding, $modelVersion, $enrolledBy) {
-            $oldPhoto = $this->facePhoto;
-
-            $this->forceFill([
-                'face_photo_file_id' => $photo->id,
-                'face_embedding' => $embedding,
-                'face_model_version' => $modelVersion,
-                'face_enrolled_at' => now(),
-                'face_enrolled_by' => $enrolledBy->id,
-            ])->save();
-
-            $oldPhoto?->scheduleRetention(now()->addMonths(self::FACE_RETENTION_MONTHS));
-            $this->unsetRelation('facePhoto');
-        });
-    }
-
-    /**
-     * Mencabut referensi wajah (karyawan keluar).
-     * Karyawan harus sudah dinonaktifkan. Template wajah (embedding) dihapus saat ini juga,
-     * sedangkan foto dijadwalkan terhapus sesuai retensi lewat proses terjadwal `files`.
-     */
-    public function revokeFace(): void
-    {
-        if ($this->status === AccountStatus::ACTIVE) {
-            throw new LogicException('Karyawan aktif wajib punya referensi wajah. Nonaktifkan karyawan terlebih dahulu.');
-        }
-
-        DB::transaction(function () {
-            $oldPhoto = $this->facePhoto;
-
-            $this->forceFill([
-                'face_photo_file_id' => null,
-                'face_embedding' => null,
-                'face_model_version' => null,
-                'face_enrolled_at' => null,
-                'face_enrolled_by' => null,
-            ])->save();
-
-            $oldPhoto?->scheduleRetention(now()->addMonths(self::FACE_RETENTION_MONTHS));
-            $this->unsetRelation('facePhoto');
-        });
-    }
-
-    // Foto referensi harus berjenis face_reference dan milik perusahaan yang sama
-    private function assertValidFacePhoto(File $photo, mixed $companyId): void
-    {
-        if ($photo->purpose !== FilePurpose::FACE_REFERENCE) {
-            throw new LogicException('Berkas bukan foto wajah referensi.');
-        }
-
-        if ($companyId === null || (int) $photo->company_id !== (int) $companyId) {
-            throw new LogicException('Foto referensi harus milik perusahaan yang sama dengan karyawan.');
-        }
+        return [
+            'employee_code' => $this->employee_code,
+            'full_name' => $this->full_name,
+            'email' => $this->email,
+            'phone' => $this->phone,
+            'category' => $this->category->value,
+            'level' => $this->level,
+            'employment_status_id' => $this->employment_status_id,
+            'department_id' => $this->department_id,
+            'division_id' => $this->division_id,
+            'position_id' => $this->position_id,
+            'work_schedule_id' => $this->work_schedule_id,
+            'start_date' => $date($this->start_date),
+            'position_start_date' => $date($this->position_start_date),
+            'contract_start_date' => $date($this->contract_start_date),
+            'contract_end_date' => $date($this->contract_end_date),
+            'birth_place' => $this->birth_place,
+            'birth_date' => $date($this->birth_date),
+            'gender' => $this->gender,
+            'religion' => $this->religion,
+            'blood_type' => $this->blood_type,
+            'family_card_number' => $mask($this->family_card_number),
+            'national_id_number' => $mask($this->national_id_number),
+            'address' => $this->address,
+            'domicile_city' => $this->domicile_city,
+            'id_card_city' => $this->id_card_city,
+            'marital_status' => $this->marital_status,
+            'last_education' => $this->last_education,
+            'school_name' => $this->school_name,
+            'major' => $this->major,
+            'gpa' => $this->gpa === null ? null : (float) $this->gpa,
+            'entry_year' => $this->entry_year,
+            'graduation_year' => $this->graduation_year,
+            'tax_number' => $mask($this->tax_number),
+            'bank_name' => $this->bank_name,
+            'bank_account_number' => $mask($this->bank_account_number),
+            'bank_account_holder' => $this->bank_account_holder,
+            'photo_file_id' => $this->photo_file_id,
+            'location_ids' => $this->locationIds(),
+            'emergency_contacts' => $this->emergencyContactMap(),
+        ];
     }
 
     public function company(): BelongsTo { return $this->belongsTo(Company::class); }
     public function user(): BelongsTo { return $this->belongsTo(User::class); }
-    public function facePhoto(): BelongsTo { return $this->belongsTo(File::class, 'face_photo_file_id'); }
-    public function faceEnroller(): BelongsTo { return $this->belongsTo(User::class, 'face_enrolled_by'); }
+    public function photo(): BelongsTo { return $this->belongsTo(File::class, 'photo_file_id'); }
+    public function department(): BelongsTo { return $this->belongsTo(Department::class); }
+    public function division(): BelongsTo { return $this->belongsTo(Division::class); }
+    public function position(): BelongsTo { return $this->belongsTo(Position::class); }
+    public function workSchedule(): BelongsTo { return $this->belongsTo(WorkSchedule::class); }
+    public function employmentStatus(): BelongsTo { return $this->belongsTo(EmploymentStatus::class); }
+    public function emergencyContacts(): HasMany { return $this->hasMany(EmployeeEmergencyContact::class); }
+    public function employeeShifts(): HasMany { return $this->hasMany(EmployeeShift::class); }
 
-    public function groups(): BelongsToMany
+    public function locations(): BelongsToMany
     {
-        return $this->belongsToMany(EmployeeGroup::class, 'employee_group_members', 'employee_id', 'group_id')
-            ->using(EmployeeGroupMember::class)
-            ->withPivot('joined_on')
+        return $this->belongsToMany(Location::class, 'location_employees', 'employee_id', 'location_id')
+            ->using(LocationEmployee::class)
             ->withTimestamps();
     }
 
-    public function assignments(): BelongsToMany
-    {
-        return $this->belongsToMany(Assignment::class, 'assignment_employees', 'employee_id', 'assignment_id')
-            ->using(AssignmentEmployee::class)
-            ->withPivot('status', 'arrived_at', 'completed_at')
-            ->withTimestamps();
-    }
-
-    public function scheduleAssignments(): HasMany { return $this->hasMany(ScheduleAssignment::class); }
-    public function shiftRosters(): HasMany { return $this->hasMany(ShiftRoster::class); }
     public function attendanceDays(): HasMany { return $this->hasMany(AttendanceDay::class); }
     public function attendanceLogs(): HasMany { return $this->hasMany(AttendanceLog::class); }
     public function attendanceExceptions(): HasMany { return $this->hasMany(AttendanceException::class); }

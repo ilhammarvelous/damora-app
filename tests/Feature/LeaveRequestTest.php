@@ -8,6 +8,7 @@ use App\Enums\UserRole;
 use App\Models\Company;
 use App\Models\Employee;
 use App\Models\LeaveType;
+use App\Models\WorkSchedule;
 use App\Models\User;
 use App\Services\Schedule\AttendanceLock;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Concerns\CreatesLeaves;
-use Tests\Concerns\CreatesSchedules;
+use Tests\Concerns\CreatesWorkSchedules;
 use Tests\Concerns\CreatesTenants;
 use Tests\TestCase;
 
@@ -32,13 +33,14 @@ use Tests\TestCase;
 class LeaveRequestTest extends TestCase
 {
     use CreatesLeaves;
-    use CreatesSchedules;
+    use CreatesWorkSchedules;
     use CreatesTenants;
     use RefreshDatabase;
 
     private Company $company;
     private User $owner;
     private LeaveType $izin;
+    private WorkSchedule $office;
 
     protected function setUp(): void
     {
@@ -48,13 +50,16 @@ class LeaveRequestTest extends TestCase
 
         $this->company = $this->createCompany('PT A');
         $this->owner = $this->createOwner($this->company);
-        $this->makeShift($this->company, 'Default', default: true);
+        $this->office = $this->makeOffice($this->company, 'Office Hour', [1, 2, 3, 4, 5], '08:00', '16:00');
         $this->izin = $this->makeLeaveType($this->company, 'Izin', 'izin', 3.0);
     }
 
     private function employeeId(string $code = 'K001'): int
     {
-        return $this->insertEmployee($this->company, $this->owner, $code, active: true);
+        $id = $this->insertEmployee($this->company, $this->owner, $code, active: true);
+        $this->assignSchedule($id, $this->office); // jam kerja Office: Senin sampai Jumat
+
+        return $id;
     }
 
     /** @return array<string, mixed> */
@@ -555,25 +560,23 @@ class LeaveRequestTest extends TestCase
         $this->assertSame(5, DB::table('attendance_days')->where('leave_request_id', $id)->count());
     }
 
-    public function test_roster_decides_which_days_count_as_leave_days(): void
+    public function test_shift_schedule_decides_which_days_count_as_leave_days(): void
     {
         $employee = $this->employeeId();
-        $special = $this->makeShift($this->company, 'Khusus');
+        $shift = $this->makeShiftHours($this->company, 'Pagi');
+        $this->assignSchedule($employee, $shift); // pindah dari Office ke Shift
 
-        $now = now();
-        DB::table('shift_rosters')->insert([
-            // Sabtu yang dijadwalkan masuk lewat roster: dihitung
-            ['company_id' => $this->company->id, 'employee_id' => $employee, 'work_date' => '2030-05-04', 'schedule_id' => $special->id, 'created_by' => $this->owner->id, 'created_at' => $now, 'updated_at' => $now],
-            // Senin yang diliburkan lewat roster: tidak dihitung
-            ['company_id' => $this->company->id, 'employee_id' => $employee, 'work_date' => '2030-05-06', 'schedule_id' => null, 'created_by' => $this->owner->id, 'created_at' => $now, 'updated_at' => $now],
-        ]);
+        // Sabtu dan Selasa masuk, Senin libur (Off), Jumat tanpa isian berarti belum dijadwalkan
+        $this->insertEmployeeShift($this->company, $employee, '2030-05-04', $shift->id, $this->owner->id);
+        $this->insertEmployeeShift($this->company, $employee, '2030-05-06', null, $this->owner->id);
+        $this->insertEmployeeShift($this->company, $employee, '2030-05-07', $shift->id, $this->owner->id);
 
         // Jumat, Sabtu, Minggu, Senin, Selasa
         $this->store($this->payload($employee, null, '2030-05-03', '2030-05-07'))->assertSessionHasNoErrors();
 
-        $this->assertSame('3.0', $this->lastLeave()->total_days);
-        $this->assertSame(['2030-05-03', '2030-05-04', '2030-05-07'], array_keys($this->attendanceByDate($employee)));
-        $this->assertSame($special->id, (int) DB::table('attendance_days')->where('employee_id', $employee)->where('work_date', '2030-05-04')->value('schedule_id'));
+        $this->assertSame('2.0', $this->lastLeave()->total_days);
+        $this->assertSame(['2030-05-04', '2030-05-07'], array_keys($this->attendanceByDate($employee)));
+        $this->assertSame($shift->id, (int) DB::table('attendance_days')->where('employee_id', $employee)->where('work_date', '2030-05-04')->value('schedule_id'));
     }
 
     public function test_cancelled_leave_no_longer_counts_toward_the_quota(): void

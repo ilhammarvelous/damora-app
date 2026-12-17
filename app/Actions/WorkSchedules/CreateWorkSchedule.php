@@ -3,44 +3,44 @@
 namespace App\Actions\WorkSchedules;
 
 use App\Enums\AuditAction;
+use App\Enums\WorkScheduleType;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Services\AuditLogger;
+use App\Services\Schedule\WorkScheduleDays;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 final class CreateWorkSchedule
 {
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly WorkScheduleDays $days,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $data  hasil validated()
      */
     public function execute(User $actor, array $data): WorkSchedule
     {
-        return DB::transaction(function () use ($actor, $data) {
-            // Perusahaan tanpa shift default: shift pertama otomatis menjadi default
-            $hasDefault = WorkSchedule::query()
-                ->where('company_id', $actor->company_id)
-                ->where('is_default', true)
-                ->exists();
+        $type = WorkScheduleType::from((string) $data['type']);
+        $rows = $this->days->rows($type, $data);
 
-            $schedule = new WorkSchedule();
-            $schedule->forceFill(WorkSchedule::attributesFromInput($data));
-            $schedule->forceFill([
-                'company_id' => $actor->company_id, // selalu dari pengguna yang login
-                'is_default' => false,
-                'is_active' => true,
-            ])->save();
+        try {
+            return DB::transaction(function () use ($actor, $data, $type, $rows) {
+                $schedule = new WorkSchedule();
+                $schedule->fill(['name' => $data['name'], 'type' => $type->value]);
+                $schedule->forceFill(['company_id' => $actor->company_id, 'is_active' => true])->save(); // selalu dari pengguna yang login
 
-            $schedule->syncWorkDays($data['work_days']);
+                $this->days->replace($schedule, $rows);
 
-            if ((bool) $data['is_default'] || ! $hasDefault) {
-                $schedule->makeDefault();
-            }
+                $this->audit->record($actor, AuditAction::CREATE, $schedule, new: $schedule->auditSnapshot());
 
-            $this->audit->record($actor, AuditAction::CREATE, $schedule, new: $schedule->auditSnapshot());
-
-            return $schedule;
-        });
+                return $schedule;
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => 'Nama jam kerja sudah dipakai di perusahaan Anda.']);
+        }
     }
 }

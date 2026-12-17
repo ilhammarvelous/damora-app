@@ -7,37 +7,81 @@ use App\Enums\AuditAction;
 use App\Models\Employee;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Employees\EmployeePhoto;
+use App\Services\Employees\EmployeeRelationSync;
+use App\Services\FileStorage;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 final class UpdateEmployee
 {
     use TranslatesUniqueViolations;
 
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly EmployeePhoto $photos,
+        private readonly EmployeeRelationSync $relations,
+        private readonly FileStorage $files,
+    ) {}
 
     /**
-     * @param  array<string, mixed>  $data  hasil validated()
+     * Isian yang tidak dikirim tidak diubah; isian yang dikirim kosong dikosongkan (kecuali yang wajib).
+     * Kata sandi kosong berarti tidak diubah.
+     *
+     * @param  array<string, mixed>  $data  hasil validated() tanpa photo dan remove_photo
      */
-    public function execute(User $actor, Employee $employee, array $data): Employee
+    public function execute(User $actor, Employee $employee, array $data, ?UploadedFile $photo, bool $removePhoto): Employee
     {
+        $companyId = (int) $actor->company_id;
+
+        $this->relations->assertLocations($companyId, $data['location_ids'], $employee->locationIds());
+        $this->relations->assertWorkSchedule($companyId, $data['work_schedule_id'] ?? null, $employee->work_schedule_id);
+
+        $binary = $photo === null ? null : $this->photos->prepare($photo);
+        $storedKey = null;
+
         try {
-            return DB::transaction(function () use ($actor, $employee, $data) {
-                $before = $this->snapshot($employee);
+            return DB::transaction(function () use (&$storedKey, $actor, $employee, $data, $photo, $binary, $removePhoto) {
+                DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
+                $employee->refresh();
+
+                $before = $employee->auditSnapshot();
                 $email = Str::lower(trim($data['email']));
 
-                $employee->fill([
-                    ...Arr::only($data, ['full_name', 'phone', 'job_title', 'category', 'start_date']),
-                    // Kode yang dikosongkan tidak menghapus kode lama
-                    'employee_code' => $data['employee_code'] ?? $employee->employee_code,
-                    'email' => $email,
-                ]);
+                $input = Arr::only($data, $employee->getFillable());
+                // Kolom wajib di basis data tidak dikosongkan
+                foreach (['start_date', 'category'] as $required) {
+                    if (($input[$required] ?? null) === null) {
+                        unset($input[$required]);
+                    }
+                }
+
+                $employee->fill($input);
+                $employee->email = $email;
+
+                // Foto: diganti atau dihapus. Foto lama tidak dihapus, hanya dijadwalkan sesuai masa simpan.
+                $oldPhoto = $employee->photo;
+                $retire = null;
+
+                if ($binary !== null) {
+                    $file = $this->photos->store($actor, $binary, $photo->getClientOriginalName());
+                    $storedKey = $file->storage_key;
+                    $employee->photo_file_id = $file->id;
+                    $retire = $oldPhoto;
+                } elseif ($removePhoto && $oldPhoto !== null) {
+                    $employee->photo_file_id = null;
+                    $retire = $oldPhoto;
+                }
 
                 if ($employee->isDirty()) {
                     $employee->save();
                 }
+
+                $retire?->scheduleRetention(now()->addMonths(Employee::PHOTO_RETENTION_MONTHS));
 
                 // Email karyawan dan email login selalu sama
                 $account = $employee->user;
@@ -45,34 +89,42 @@ final class UpdateEmployee
                     $account->forceFill(['email' => $email])->save();
                 }
 
-                $after = $this->snapshot($employee);
+                if (filled($data['password'] ?? null)) {
+                    $account->forceFill(['password_hash' => $data['password'], 'must_change_password' => true])->save();
+
+                    // Kata sandinya sendiri tidak pernah dicatat
+                    $this->audit->record(
+                        $actor, AuditAction::UPDATE, $account,
+                        ['must_change_password' => false], ['must_change_password' => true],
+                        'Kata sandi diatur ulang oleh owner.',
+                    );
+                }
+
+                $this->relations->syncLocations($actor, $employee, $data['location_ids']);
+
+                if (array_key_exists('emergency_contacts', $data)) {
+                    $this->relations->syncEmergencyContacts($employee, $data['emergency_contacts']);
+                }
+
+                $employee->unsetRelation('photo');
+                $after = $employee->auditSnapshot();
                 $changed = array_keys(array_filter($after, fn ($value, $key) => $before[$key] !== $value, ARRAY_FILTER_USE_BOTH));
 
                 // Tidak ada yang berubah: tidak perlu mencatat audit
-                if ($changed === []) {
-                    return $employee;
+                if ($changed !== []) {
+                    $this->audit->record($actor, AuditAction::UPDATE, $employee, Arr::only($before, $changed), Arr::only($after, $changed));
                 }
-
-                $this->audit->record($actor, AuditAction::UPDATE, $employee, Arr::only($before, $changed), Arr::only($after, $changed));
 
                 return $employee;
             });
         } catch (UniqueConstraintViolationException $e) {
-            throw $this->translateUniqueViolation($e);
-        }
-    }
+            $this->files->deleteQuietly($storedKey);
 
-    /** @return array<string, string|null> */
-    private function snapshot(Employee $employee): array
-    {
-        return [
-            'employee_code' => $employee->employee_code,
-            'full_name' => $employee->full_name,
-            'email' => $employee->email,
-            'phone' => $employee->phone,
-            'job_title' => $employee->job_title,
-            'category' => $employee->category->value,
-            'start_date' => $employee->start_date->toDateString(),
-        ];
+            throw $this->translateUniqueViolation($e);
+        } catch (Throwable $e) {
+            $this->files->deleteQuietly($storedKey);
+
+            throw $e;
+        }
     }
 }

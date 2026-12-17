@@ -3,6 +3,9 @@
 namespace App\Http\Resources;
 
 use App\Enums\AccountStatus;
+use App\Models\Employee;
+use App\Support\CompanyTime;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -14,7 +17,16 @@ class EmployeeResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $hasFace = $this->hasFaceReference();
+        $today = CarbonImmutable::parse(CompanyTime::today($request->user()->company->timezone));
+        $end = $this->contract_end_date;
+
+        // berakhir = sudah lewat, akan_berakhir = dalam batas hari, berlaku = masih lama
+        $contractState = match (true) {
+            $end === null => null,
+            $end->toDateString() < $today->toDateString() => 'berakhir',
+            $end->toDateString() <= $today->addDays(Employee::ENDING_WITHIN_DAYS)->toDateString() => 'akan_berakhir',
+            default => 'berlaku',
+        };
 
         return [
             'id' => $this->id,
@@ -22,19 +34,19 @@ class EmployeeResource extends JsonResource
             'full_name' => $this->full_name,
             'email' => $this->email,
             'phone' => $this->phone,
-            'job_title' => $this->job_title,
             'category' => $this->category->value,
             'category_label' => $this->category->label(),
+            'position_name' => $this->position?->name,
+            'department_name' => $this->department?->name,
+            'division_name' => $this->division?->name,
+            'employment_status_name' => $this->employmentStatus?->name,
             'start_date' => $this->start_date->toDateString(),
-            'end_date' => $this->end_date?->toDateString(),
+            'contract_end_date' => $end?->toDateString(),
+            'contract_state' => $contractState,
             'status' => $this->status->value,
             'is_active' => $this->status === AccountStatus::ACTIVE,
-            'has_face' => $hasFace,
-            'face_enrolled_at' => $this->face_enrolled_at?->toIso8601String(),
-            // Alamat lewat rute yang memeriksa hak akses; parameter v memaksa muat ulang setelah foto diganti
-            'photo_url' => $hasFace
-                ? route('employees.photo', $this->id).'?v='.$this->face_enrolled_at?->timestamp
-                : null,
+            'locations_count' => (int) ($this->locations_count ?? 0),
+            'photo_url' => $this->photo_file_id === null ? null : route('employees.photo', $this->id).'?v='.$this->photo_file_id,
         ];
     }
 }

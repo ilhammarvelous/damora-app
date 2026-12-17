@@ -3,37 +3,59 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Employees\CreateEmployee;
-use App\Actions\Employees\ReplaceEmployeeFace;
+use App\Actions\Employees\DeleteEmployee;
 use App\Actions\Employees\ResetEmployeePassword;
 use App\Actions\Employees\SetEmployeeActive;
 use App\Actions\Employees\UpdateEmployee;
-use App\Enums\AccountStatus;
+use App\Enums\BloodType;
+use App\Enums\EducationLevel;
+use App\Enums\EmergencyRelationship;
 use App\Enums\EmployeeCategory;
-use App\Http\Requests\ReplaceEmployeeFaceRequest;
+use App\Enums\Gender;
+use App\Enums\MaritalStatus;
+use App\Enums\Religion;
 use App\Http\Requests\StoreEmployeeRequest;
 use App\Http\Requests\UpdateEmployeeRequest;
 use App\Http\Requests\UpdateEmployeeStatusRequest;
+use App\Http\Resources\EmployeeDetailResource;
 use App\Http\Resources\EmployeeResource;
+use App\Models\Department;
+use App\Models\Division;
 use App\Models\Employee;
+use App\Models\EmploymentStatus;
+use App\Models\Location;
+use App\Models\Position;
+use App\Models\WorkSchedule;
 use App\Services\EmployeeCodeGenerator;
+use App\Support\CompanyTime;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class EmployeeController extends Controller
 {
+    private const TABS = ['aktif', 'nonaktif', 'baru', 'akan_berakhir'];
+
     public function index(Request $request, EmployeeCodeGenerator $codes): Response
     {
         Gate::authorize('viewAny', Employee::class);
 
+        $company = $request->user()->company;
+        $companyId = (int) $company->id;
+        $today = CompanyTime::today($company->timezone);
+        $tab = in_array($request->query('tab'), self::TABS, true) ? $request->query('tab') : 'aktif';
         $search = trim((string) $request->query('search', ''));
-        $status = $request->query('status');
-        $category = $request->query('category');
 
-        $employees = Employee::listing() // tanpa kolom data wajah
+        $employees = Employee::listing() // tanpa data pribadi sensitif
+            ->with(['position:id,name', 'department:id,name', 'division:id,name', 'employmentStatus:id,name'])
+            ->withCount('locations')
+            ->inTab($tab, $today)
             ->when($search !== '', function ($query) use ($search) {
                 $like = '%'.addcslashes($search, '%_\\').'%';
                 $query->where(fn ($q) => $q
@@ -42,33 +64,68 @@ class EmployeeController extends Controller
                     ->orWhere('email', 'ilike', $like)
                     ->orWhere('phone', 'ilike', $like));
             })
-            ->when(in_array($status, array_column(AccountStatus::cases(), 'value'), true), fn ($query) => $query->where('status', $status))
-            ->when(in_array($category, array_column(EmployeeCategory::cases(), 'value'), true), fn ($query) => $query->where('category', $category))
             ->orderBy('full_name')
-            ->paginate(5)
+            ->paginate(10)
             ->withQueryString();
+
+        $date = CarbonImmutable::parse($today);
+
+        // Satu query untuk keempat jumlah di tab
+        $counts = DB::table('employees')->where('company_id', $companyId)->selectRaw(
+            "count(*) filter (where status = 'aktif') as aktif,
+             count(*) filter (where status <> 'aktif') as nonaktif,
+             count(*) filter (where status = 'aktif' and start_date >= ?) as baru,
+             count(*) filter (where status = 'aktif' and contract_end_date is not null and contract_end_date <= ?) as akan_berakhir",
+            [$date->subDays(Employee::NEW_WITHIN_DAYS)->toDateString(), $date->addDays(Employee::ENDING_WITHIN_DAYS)->toDateString()],
+        )->first();
 
         return Inertia::render('employees/index', [
             'employees' => EmployeeResource::collection($employees),
-            'filters' => $request->only(['search', 'status', 'category']),
-            'categories' => collect(EmployeeCategory::cases())
-                ->map(fn (EmployeeCategory $case) => ['value' => $case->value, 'label' => $case->label()])
-                ->values(),
-            'defaults' => ['next_code' => $codes->peek((int) $request->user()->company_id)],
+            'filters' => ['search' => $search, 'tab' => $tab],
+            'counts' => [
+                'aktif' => (int) $counts->aktif,
+                'nonaktif' => (int) $counts->nonaktif,
+                'baru' => (int) $counts->baru,
+                'akan_berakhir' => (int) $counts->akan_berakhir,
+            ],
+            'options' => [
+                'departments' => Department::query()->orderBy('name')->get(['id', 'name']),
+                'divisions' => Division::query()->orderBy('name')->get(['id', 'name']),
+                'positions' => Position::query()->orderBy('name')->get(['id', 'name']),
+                'employment_statuses' => EmploymentStatus::query()->orderBy('name')->get(['id', 'name', 'has_end_date']),
+                'locations' => Location::query()->orderBy('name')->get(['id', 'name', 'gps_mode', 'is_active']),
+                'work_schedules' => WorkSchedule::query()->orderBy('name')->get(['id', 'name', 'type', 'is_active']),
+                'categories' => $this->options(EmployeeCategory::class),
+                'genders' => $this->options(Gender::class),
+                'religions' => $this->options(Religion::class),
+                'blood_types' => $this->options(BloodType::class),
+                'marital_statuses' => $this->options(MaritalStatus::class),
+                'educations' => $this->options(EducationLevel::class),
+                'emergency_relationships' => $this->options(EmergencyRelationship::class),
+                'banks' => config('banks'),
+            ],
+            'defaults' => ['next_code' => $codes->peek($companyId), 'today' => $today],
         ]);
+    }
+
+    // Data lengkap satu karyawan untuk formulir ubah (hanya owner perusahaan itu)
+    public function show(Request $request, Employee $employee): JsonResponse
+    {
+        Gate::authorize('view', $employee);
+
+        return response()->json((new EmployeeDetailResource($employee))->resolve($request));
     }
 
     public function store(StoreEmployeeRequest $request, CreateEmployee $action): RedirectResponse
     {
-        $result = $action->execute(
-            $request->user(),
-            Arr::except($request->validated(), ['face_photo']),
-            $request->file('face_photo'),
-        );
+        $result = $action->execute($request->user(), Arr::except($request->validated(), ['photo']), $request->file('photo'));
 
-        return back()
-            ->with('success', 'Karyawan berhasil ditambahkan.')
-            ->with('credentials', [
+        $redirect = back()->with('success', 'Karyawan berhasil ditambahkan.');
+
+        // Kata sandi hanya tampil bila dibuat sistem; yang diketik owner sudah diketahui owner
+        return $result['temporary_password'] === null
+            ? $redirect
+            : $redirect->with('credentials', [
                 'name' => $result['employee']->full_name,
                 'email' => $result['employee']->email,
                 'password' => $result['temporary_password'],
@@ -77,7 +134,13 @@ class EmployeeController extends Controller
 
     public function update(UpdateEmployeeRequest $request, Employee $employee, UpdateEmployee $action): RedirectResponse
     {
-        $action->execute($request->user(), $employee, $request->validated());
+        $action->execute(
+            $request->user(),
+            $employee,
+            Arr::except($request->validated(), ['photo', 'remove_photo']),
+            $request->file('photo'),
+            $request->boolean('remove_photo'),
+        );
 
         return back()->with('success', 'Data karyawan berhasil diperbarui.');
     }
@@ -90,11 +153,13 @@ class EmployeeController extends Controller
         return back()->with('success', $active ? 'Karyawan diaktifkan.' : 'Karyawan dinonaktifkan.');
     }
 
-    public function replaceFace(ReplaceEmployeeFaceRequest $request, Employee $employee, ReplaceEmployeeFace $action): RedirectResponse
+    public function destroy(Request $request, Employee $employee, DeleteEmployee $action): RedirectResponse
     {
-        $action->execute($request->user(), $employee, $request->file('face_photo'));
+        Gate::authorize('delete', $employee);
 
-        return back()->with('success', 'Foto wajah berhasil diganti.');
+        $action->execute($request->user(), $employee);
+
+        return back()->with('success', 'Karyawan berhasil dihapus.');
     }
 
     public function resetPassword(Request $request, Employee $employee, ResetEmployeePassword $action): RedirectResponse
@@ -105,10 +170,15 @@ class EmployeeController extends Controller
 
         return back()
             ->with('success', 'Kata sandi sementara berhasil dibuat.')
-            ->with('credentials', [
-                'name' => $employee->full_name,
-                'email' => $employee->email,
-                'password' => $password,
-            ]);
+            ->with('credentials', ['name' => $employee->full_name, 'email' => $employee->email, 'password' => $password]);
+    }
+
+    /**
+     * @param  class-string<\BackedEnum>  $enum
+     * @return list<array{value: string, label: string}>
+     */
+    private function options(string $enum): array
+    {
+        return collect($enum::cases())->map(fn ($case) => ['value' => $case->value, 'label' => $case->label()])->values()->all();
     }
 }

@@ -10,5 +10,4 @@ enum NotificationType: string
 
     case CLOCK_OUT_REMINDER = 'pengingat_pulang';
     case LEAVE_DECISION = 'keputusan_izin';
-    case NEW_ASSIGNMENT = 'penugasan_baru';
 }

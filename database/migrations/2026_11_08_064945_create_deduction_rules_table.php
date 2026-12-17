@@ -22,16 +22,21 @@ return new class extends Migration
             $table->string('amount_type', 22);
             $table->decimal('amount', 14, 2);
             $table->date('effective_from');
+            $table->foreignId('created_by')->constrained('users')->restrictOnDelete();
             $table->timestampTz('created_at')->useCurrent();
             $table->timestampTz('updated_at')->useCurrent();
-            $table->index(['company_id', 'rule_type', 'effective_from']);
+            $table->unique(['company_id', 'rule_type', 'effective_from']);
+            $table->index('created_by');
         });
 
         DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_type_chk CHECK (rule_type IN ('terlambat', 'izin_berlebih', 'alpa'))");
         DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_amount_type_chk CHECK (amount_type IN ('tetap', 'persen_upah_harian'))");
         DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_amount_chk CHECK (amount >= 0 AND (amount_type <> 'persen_upah_harian' OR amount <= 100))");
-        DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_interval_chk CHECK ((interval_minutes IS NULL OR interval_minutes > 0) AND (rule_type <> 'terlambat' OR interval_minutes IS NOT NULL))");
-        DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_tolerance_chk CHECK (tolerance_minutes >= 0)");
+        // nominal tetap bulat rupiah
+        DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_whole_chk CHECK (amount_type <> 'tetap' OR amount = trunc(amount))");
+        // interval dan toleransi hanya milik potongan terlambat
+        DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_interval_chk CHECK ((rule_type = 'terlambat') = (interval_minutes IS NOT NULL) AND (interval_minutes IS NULL OR interval_minutes > 0))");
+        DB::statement("ALTER TABLE deduction_rules ADD CONSTRAINT deduction_rules_tolerance_chk CHECK (tolerance_minutes >= 0 AND (rule_type = 'terlambat' OR tolerance_minutes = 0))");
     }
 
     /**

@@ -11,4 +11,13 @@ enum DeductionRuleType: string
     case LATE = 'terlambat';
     case EXCESS_LEAVE = 'izin_berlebih';
     case ABSENT = 'alpa';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::LATE => 'Terlambat',
+            self::EXCESS_LEAVE => 'Izin melebihi kuota',
+            self::ABSENT => 'Alpa',
+        };
+    }
 }

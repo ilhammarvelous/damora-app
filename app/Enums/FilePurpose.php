@@ -16,7 +16,7 @@ enum FilePurpose: string
     public function label(): string
     {
         return match ($this) {
-            self::FACE_REFERENCE => 'Foto wajah referensi',
+            self::FACE_REFERENCE => 'Foto Profil Karyawan',
             self::ATTENDANCE_PHOTO => 'Foto absensi',
             self::LEAVE_ATTACHMENT => 'Lampiran izin',
             self::PAYSLIP => 'Slip gaji',
