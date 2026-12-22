@@ -3,22 +3,20 @@
 namespace App\Models;
 
 use App\Enums\OvertimeStatus;
+use App\Models\Concerns\BelongsToCompany;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use App\Models\Concerns\BelongsToCompany;
 
-#[Fillable([
-    'company_id', 'employee_id', 'attendance_day_id', 'overtime_rule_id',
-    'overtime_start_log_id', 'scheduled_clock_out_at', 'actual_clock_out_at',
-    'calculated_minutes', 'rounded_minutes', 'approved_minutes',
-    'rate_per_hour', 'calculated_amount', 'approved_amount',
-    'is_unconfirmed', 'status', 'decided_by', 'decided_at', 'decision_note',
-    'payroll_item_id',
-])]
+// Kolom lain diisi lewat Action, tidak dari input
+#[Fillable(['reason'])]
 class OvertimeRecord extends Model
 {
     use BelongsToCompany;
+
+    public const MAX_MINUTES = 1440; // 24 jam
 
     /**
      * @return array<string, mixed>
@@ -27,24 +25,48 @@ class OvertimeRecord extends Model
     {
         return [
             'status' => OvertimeStatus::class,
-            'scheduled_clock_out_at' => 'datetime',
-            'actual_clock_out_at' => 'datetime',
-            'calculated_minutes' => 'integer',
-            'rounded_minutes' => 'integer',
-            'approved_minutes' => 'integer',
-            'rate_per_hour' => 'decimal:2',
-            'calculated_amount' => 'decimal:2',
-            'approved_amount' => 'decimal:2',
-            'is_unconfirmed' => 'boolean',
+            'starts_at' => 'datetime',
+            'ends_at' => 'datetime',
+            'duration_minutes' => 'integer',
             'decided_at' => 'datetime',
+        ];
+    }
+
+    // Lembur yang waktunya bersinggungan dengan rentang ini (batas akhir tidak ikut dihitung)
+    public function scopeOverlapping(Builder $query, CarbonInterface $start, CarbonInterface $end): Builder
+    {
+        return $query->where('starts_at', '<', $end)->where('ends_at', '>', $start);
+    }
+
+    public function isPending(): bool
+    {
+        return $this->status === OvertimeStatus::PENDING;
+    }
+
+    // Contoh: LMB-20261218-00012 (tanggal pembuatan menurut zona waktu perusahaan, lalu id)
+    public function requestNumber(string $timezone): string
+    {
+        return 'LMB-'.$this->created_at->toImmutable()->setTimezone($timezone)->format('Ymd').'-'.str_pad((string) $this->id, 5, '0', STR_PAD_LEFT);
+    }
+
+    /** @return array<string, mixed> */
+    public function auditSnapshot(): array
+    {
+        return [
+            'employee_id' => $this->employee_id,
+            'starts_at' => $this->starts_at?->utc()->toIso8601String(),
+            'ends_at' => $this->ends_at?->utc()->toIso8601String(),
+            'duration_minutes' => $this->duration_minutes,
+            'reason' => $this->reason,
+            'status' => $this->status->value,
+            'attachment_file_id' => $this->attachment_file_id,
         ];
     }
 
     public function company(): BelongsTo { return $this->belongsTo(Company::class); }
     public function employee(): BelongsTo { return $this->belongsTo(Employee::class); }
-    public function attendanceDay(): BelongsTo { return $this->belongsTo(AttendanceDay::class); }
-    public function overtimeRule(): BelongsTo { return $this->belongsTo(OvertimeRule::class); }
-    public function startLog(): BelongsTo { return $this->belongsTo(AttendanceLog::class, 'overtime_start_log_id'); }
+    public function attachment(): BelongsTo { return $this->belongsTo(File::class, 'attachment_file_id'); }
+    public function requester(): BelongsTo { return $this->belongsTo(User::class, 'requested_by'); }
     public function decider(): BelongsTo { return $this->belongsTo(User::class, 'decided_by'); }
     public function payrollItem(): BelongsTo { return $this->belongsTo(PayrollItem::class); }
 }

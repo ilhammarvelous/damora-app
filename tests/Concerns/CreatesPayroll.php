@@ -29,18 +29,6 @@ trait CreatesPayroll
         ]);
     }
 
-    protected function insertOvertimeRule(Company $company, int $creatorId, string $from, string $mode = 'terdekat', int $interval = 15, int $minimum = 30): int
-    {
-        return DB::table('overtime_rules')->insertGetId([
-            'company_id' => $company->id,
-            'rounding_mode' => $mode,
-            'rounding_interval_minutes' => $interval,
-            'minimum_minutes' => $minimum,
-            'effective_from' => $from,
-            'created_by' => $creatorId,
-        ]);
-    }
-
     protected function insertDeductionRule(
         Company $company,
         int $creatorId,

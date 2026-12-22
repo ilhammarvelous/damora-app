@@ -22,20 +22,20 @@ export function defaultEffectiveDate(defaults) {
     return defaults.today > min ? defaults.today : min;
 }
 
-export function describeOvertime(rule) {
-    const minimum = Number(rule.minimum_minutes) || 0;
-    const interval = Number(rule.rounding_interval_minutes) || 0;
+// export function describeOvertime(rule) {
+//     const minimum = Number(rule.minimum_minutes) || 0;
+//     const interval = Number(rule.rounding_interval_minutes) || 0;
 
-    const first = minimum > 0 ? `Lembur kurang dari ${minimum} menit tidak dihitung.` : 'Semua lembur dihitung, tanpa batas minimum.';
+//     const first = minimum > 0 ? `Lembur kurang dari ${minimum} menit tidak dihitung.` : 'Semua lembur dihitung, tanpa batas minimum.';
 
-    if (rule.rounding_mode === 'tidak' || interval <= 0) {
-        return `${first} Durasi dihitung per menit, tanpa pembulatan.`;
-    }
+//     if (rule.rounding_mode === 'tidak' || interval <= 0) {
+//         return `${first} Durasi dihitung per menit, tanpa pembulatan.`;
+//     }
 
-    const direction = { bawah: 'ke bawah', atas: 'ke atas', terdekat: 'ke terdekat' }[rule.rounding_mode] ?? '';
+//     const direction = { bawah: 'ke bawah', atas: 'ke atas', terdekat: 'ke terdekat' }[rule.rounding_mode] ?? '';
 
-    return `${first} Durasi dibulatkan ${direction} per kelipatan ${interval} menit.`;
-}
+//     return `${first} Durasi dibulatkan ${direction} per kelipatan ${interval} menit.`;
+// }
 
 const amountText = (rule) =>
     rule.amount_type === 'tetap' ? formatRupiah(rule.amount) : `${formatNumber(rule.amount)}% dari upah harian`;

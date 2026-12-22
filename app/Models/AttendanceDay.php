@@ -48,5 +48,4 @@ class AttendanceDay extends Model
     public function schedule(): BelongsTo { return $this->belongsTo(WorkSchedule::class, 'schedule_id'); }
     public function leaveRequest(): BelongsTo { return $this->belongsTo(LeaveRequest::class); }
     public function logs(): HasMany { return $this->hasMany(AttendanceLog::class); }
-    public function overtimeRecord(): HasOne { return $this->hasOne(OvertimeRecord::class); }
 }

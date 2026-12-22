@@ -55,26 +55,26 @@ class PayrollSchemaTest extends TestCase
         $this->assertSame(3, DB::table('employee_pay_rates')->count());
     }
 
-    public function test_overtime_rule_rules_are_enforced_by_the_database(): void
-    {
-        $company = $this->createCompany('PT A');
-        $other = $this->createCompany('PT B');
-        $owner = $this->createOwner($company);
-        $insert = fn (array $o, $c = null) => DB::table('overtime_rules')->insert(array_merge([
-            'company_id' => ($c ?? $company)->id, 'rounding_mode' => 'terdekat', 'rounding_interval_minutes' => 15,
-            'minimum_minutes' => 30, 'effective_from' => '2026-01-01', 'created_by' => $owner->id,
-        ], $o));
+    // public function test_overtime_rule_rules_are_enforced_by_the_database(): void
+    // {
+    //     $company = $this->createCompany('PT A');
+    //     $other = $this->createCompany('PT B');
+    //     $owner = $this->createOwner($company);
+    //     $insert = fn (array $o, $c = null) => DB::table('overtime_rules')->insert(array_merge([
+    //         'company_id' => ($c ?? $company)->id, 'rounding_mode' => 'terdekat', 'rounding_interval_minutes' => 15,
+    //         'minimum_minutes' => 30, 'effective_from' => '2026-01-01', 'created_by' => $owner->id,
+    //     ], $o));
 
-        $insert([]);
+    //     $insert([]);
 
-        $this->assertRejected(fn () => $insert([]));                                      // tanggal berlaku kembar
-        $insert([], $other);                                                              // perusahaan lain boleh
-        $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'rounding_mode' => 'bulat']));
-        $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'rounding_interval_minutes' => 0]));
-        $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'minimum_minutes' => -1]));
+    //     $this->assertRejected(fn () => $insert([]));                                      // tanggal berlaku kembar
+    //     $insert([], $other);                                                              // perusahaan lain boleh
+    //     $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'rounding_mode' => 'bulat']));
+    //     $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'rounding_interval_minutes' => 0]));
+    //     $this->assertRejected(fn () => $insert(['effective_from' => '2026-02-01', 'minimum_minutes' => -1]));
 
-        $this->assertSame(2, DB::table('overtime_rules')->count());
-    }
+    //     $this->assertSame(2, DB::table('overtime_rules')->count());
+    // }
 
     public function test_deduction_rule_rules_are_enforced_by_the_database(): void
     {

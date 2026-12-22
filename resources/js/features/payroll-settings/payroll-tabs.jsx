@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 
 const items = [
     { title: 'Tarif Gaji', href: '/tarif-gaji' },
-    { title: 'Aturan Lembur', href: '/aturan-lembur' },
     { title: 'Aturan Potongan', href: '/aturan-potongan' },
 ];
 

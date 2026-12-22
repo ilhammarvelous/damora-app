@@ -45,18 +45,11 @@ export const navigation = [
                 children: [
                     { title: 'Jadwal Kerja', href: '/jadwal-kerja' },
                     { title: 'Jam Kerja', href: '/jam-kerja' },
+                    { title: 'Lembur', href: '/lembur' },
                     { title: 'Persetujuan Jadwal', href: '/persetujuan-jadwal' },
                     { title: 'Hari Libur', href: '/hari-libur' },
                 ],
             },
-        ],
-    },
-    {
-        label: 'Kepegawaian',
-        ownerOnly: true,
-        items: [
-            { title: 'Kelompok Karyawan', href: '/kelompok-karyawan', icon: UsersIcon },
-            { title: 'Penugasan Lapangan', href: '/penugasan', icon: AssignmentIcon },
         ],
     },
     {
@@ -72,7 +65,6 @@ export const navigation = [
         ownerOnly: true,
         items: [
             { title: 'Tarif Gaji', href: '/tarif-gaji', icon: WalletIcon },
-            { title: 'Aturan Lembur', href: '/aturan-lembur', icon: TimerIcon },
             { title: 'Aturan Potongan', href: '/aturan-potongan', icon: DeductionIcon },
         ],
     },

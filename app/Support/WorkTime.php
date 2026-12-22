@@ -55,4 +55,10 @@ final class WorkTime
     {
         return intdiv($minutes, 60).'j '.($minutes % 60).'m';
     }
+
+    // 240 menjadi "4 Jam 0 Menit"
+    public static function long(int $minutes): string
+    {
+        return intdiv($minutes, 60).' Jam '.($minutes % 60).' Menit';
+    }
 }

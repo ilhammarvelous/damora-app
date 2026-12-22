@@ -13,7 +13,6 @@ use App\Http\Controllers\LeaveAttachmentController;
 use App\Http\Controllers\LeaveRequestController;
 use App\Http\Controllers\LeaveTypeController;
 use App\Http\Controllers\DeductionRuleController;
-use App\Http\Controllers\OvertimeRuleController;
 use App\Http\Controllers\PayRateController;
 use App\Http\Controllers\LocationEmployeeController;
 use App\Http\Controllers\DepartmentController;
@@ -21,6 +20,8 @@ use App\Http\Controllers\DivisionController;
 use App\Http\Controllers\EmploymentStatusController;
 use App\Http\Controllers\PositionController;
 use App\Http\Controllers\PositionEmployeeController;
+use App\Http\Controllers\OvertimeAttachmentController;
+use App\Http\Controllers\OvertimeController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -100,6 +101,13 @@ Route::middleware('auth')->group(function () {
     Route::post('jam-kerja/{workSchedule}/karyawan', [WorkScheduleEmployeeController::class, 'store'])->name('work-schedules.employees.store');
     Route::delete('jam-kerja/{workSchedule}/karyawan/{employee}', [WorkScheduleEmployeeController::class, 'destroy'])->name('work-schedules.employees.destroy');
 
+    Route::get('lembur', [OvertimeController::class, 'index'])->name('overtime.index');
+    Route::post('lembur', [OvertimeController::class, 'store'])->name('overtime.store');
+    Route::get('lembur/{overtimeRecord}/lampiran', OvertimeAttachmentController::class)->name('overtime.attachment');
+    Route::post('lembur/{overtimeRecord}/setujui', [OvertimeController::class, 'approve'])->name('overtime.approve');
+    Route::post('lembur/{overtimeRecord}/tolak', [OvertimeController::class, 'reject'])->name('overtime.reject');
+    Route::delete('lembur/{overtimeRecord}', [OvertimeController::class, 'destroy'])->name('overtime.destroy');
+
     Route::resource('hari-libur', HolidayController::class)
         ->parameters(['hari-libur' => 'holiday'])
         ->names('holidays')
@@ -124,11 +132,6 @@ Route::middleware('auth')->group(function () {
     Route::resource('tarif-gaji', PayRateController::class)
         ->parameters(['tarif-gaji' => 'payRate'])
         ->names('pay-rates')
-        ->only(['index', 'store', 'destroy']);
-
-    Route::resource('aturan-lembur', OvertimeRuleController::class)
-        ->parameters(['aturan-lembur' => 'overtimeRule'])
-        ->names('overtime-rules')
         ->only(['index', 'store', 'destroy']);
 
     Route::resource('aturan-potongan', DeductionRuleController::class)

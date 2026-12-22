@@ -33,7 +33,6 @@ class Company extends Model
     // public function assignments(): HasMany { return $this->hasMany(Assignment::class); }
     public function leaveTypes(): HasMany { return $this->hasMany(LeaveType::class); }
     public function leaveRequests(): HasMany { return $this->hasMany(LeaveRequest::class); }
-    public function overtimeRules(): HasMany { return $this->hasMany(OvertimeRule::class); }
     public function overtimeRecords(): HasMany { return $this->hasMany(OvertimeRecord::class); }
     public function deductionRules(): HasMany { return $this->hasMany(DeductionRule::class); }
     public function payrollPeriods(): HasMany { return $this->hasMany(PayrollPeriod::class); }

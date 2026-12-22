@@ -6,7 +6,6 @@ use App\Models\Company;
 use App\Models\DeductionRule;
 use App\Models\Employee;
 use App\Models\EmployeePayRate;
-use App\Models\OvertimeRule;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use RuntimeException;
@@ -28,15 +27,6 @@ class PayrollSettingSeeder extends Seeder
 
         if ($company === null || $owner === null) {
             throw new RuntimeException('Jalankan CompanySeeder dan UserSeeder terlebih dahulu.');
-        }
-
-        if (! OvertimeRule::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
-            (new OvertimeRule())->fill([
-                'rounding_mode' => 'terdekat',
-                'rounding_interval_minutes' => 15,
-                'minimum_minutes' => 30,
-                'effective_from' => self::SINCE,
-            ])->forceFill(['company_id' => $company->id, 'created_by' => $owner->id])->save();
         }
 
         // jenis, aktif, interval, toleransi, jenis nominal, nominal

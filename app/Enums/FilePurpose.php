@@ -11,6 +11,7 @@ enum FilePurpose: string
     case FACE_REFERENCE = 'face_reference';
     case ATTENDANCE_PHOTO = 'attendance_photo';
     case LEAVE_ATTACHMENT = 'leave_attachment';
+    case OVERTIME_ATTACHMENT = 'overtime_attachment';
     case PAYSLIP = 'payslip';
 
     public function label(): string
@@ -19,6 +20,7 @@ enum FilePurpose: string
             self::FACE_REFERENCE => 'Foto Profil Karyawan',
             self::ATTENDANCE_PHOTO => 'Foto absensi',
             self::LEAVE_ATTACHMENT => 'Lampiran izin',
+            self::OVERTIME_ATTACHMENT => 'Lampiran lembur',
             self::PAYSLIP => 'Slip gaji',
         };
     }
@@ -28,7 +30,7 @@ enum FilePurpose: string
     {
         return match ($this) {
             self::FACE_REFERENCE, self::ATTENDANCE_PHOTO => [FileMimeType::JPEG, FileMimeType::WEBP],
-            self::LEAVE_ATTACHMENT => [FileMimeType::JPEG, FileMimeType::WEBP, FileMimeType::PDF],
+            self::LEAVE_ATTACHMENT, self::OVERTIME_ATTACHMENT => [FileMimeType::JPEG, FileMimeType::WEBP, FileMimeType::PDF],   // ganti baris LEAVE_ATTACHMENT di allowedMimeTypes()
             self::PAYSLIP => [FileMimeType::PDF],
         };
     }

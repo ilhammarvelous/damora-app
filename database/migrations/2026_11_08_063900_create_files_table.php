@@ -30,7 +30,7 @@ return new class extends Migration
             $table->index(['purpose', 'retain_until']);
         });
 
-        DB::statement("ALTER TABLE files ADD CONSTRAINT files_purpose_chk CHECK (purpose IN ('face_reference', 'attendance_photo', 'leave_attachment', 'payslip'))");
+        DB::statement("ALTER TABLE files ADD CONSTRAINT files_purpose_chk CHECK (purpose IN ('face_reference', 'attendance_photo', 'leave_attachment', 'overtime_attachment', 'payslip'))");
         DB::statement("ALTER TABLE files ADD CONSTRAINT files_mime_chk CHECK (mime_type IN ('image/jpeg', 'image/webp', 'application/pdf'))");
         DB::statement("ALTER TABLE files ADD CONSTRAINT files_size_chk CHECK (size_bytes > 0)");
         // foto referensi disimpan selama karyawan aktif, jadi tanggal hapusnya baru diisi saat karyawan berhenti

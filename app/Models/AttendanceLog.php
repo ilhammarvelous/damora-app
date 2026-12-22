@@ -6,7 +6,6 @@ use App\Enums\AttendanceLogType;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use LogicException;
 
 // server_time (default now() di database) sengaja tidak fillable
@@ -55,7 +54,4 @@ class AttendanceLog extends Model
     public function location(): BelongsTo { return $this->belongsTo(Location::class); }
     public function photo(): BelongsTo { return $this->belongsTo(File::class, 'photo_file_id'); }
     public function exception(): BelongsTo { return $this->belongsTo(AttendanceException::class, 'exception_id'); }
-
-    // Log mulai_lembur yang dipakai oleh satu catatan lembur
-    public function overtimeRecord(): HasOne { return $this->hasOne(OvertimeRecord::class, 'overtime_start_log_id'); }
 }
