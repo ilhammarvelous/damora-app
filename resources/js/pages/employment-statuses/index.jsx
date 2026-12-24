@@ -35,7 +35,7 @@ export default function EmploymentStatusesIndex({ employmentStatuses, filters })
                 title="Status Karyawan"
                 description="Status hubungan kerja, misalnya karyawan tetap atau kontrak."
                 actions={
-                    <Button onClick={() => setForm({ open: true, status: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, status: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>

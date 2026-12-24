@@ -66,7 +66,7 @@ export default function OvertimeIndex({ records, filters, counts, approvedMinute
                 title="Lembur"
                 description="Pengajuan lembur karyawan. Durasi dihitung tepat per menit, tanpa pembulatan."
                 actions={
-                    <Button onClick={() => setFormOpen(true)}>
+                    <Button variant="gradient" onClick={() => setFormOpen(true)}>
                         <PlusIcon />
                         Tambah Pengajuan Lembur
                     </Button>

@@ -47,7 +47,7 @@ export default function LocationsIndex({ locations, filters, defaults, unassigne
                 title="Lokasi Kantor"
                 description="Kantor tempat karyawan absen, beserta karyawan yang ditempatkan di tiap kantor."
                 actions={
-                    <Button onClick={() => setForm({ open: true, location: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, location: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>

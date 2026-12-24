@@ -9,6 +9,8 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/80",
+        gradient:
+            "bg-[linear-gradient(to_right,#1e40af,#2563eb,#38bdf8,#2563eb,#1e40af)] bg-size-[200%_100%] bg-position-[0%_0%] text-white shadow-sm shadow-blue-500/30 duration-700 ease-in-out hover:bg-position-[100%_0%] active:brightness-95",
         outline:
           "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:bg-transparent dark:hover:bg-input/30",
         secondary:

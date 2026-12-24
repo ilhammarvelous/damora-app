@@ -64,7 +64,7 @@ export default function EmployeesIndex({ employees, filters, counts, options, de
                 title="Karyawan"
                 description="Data karyawan, penempatan kantor, dan jadwal kerjanya."
                 actions={
-                    <Button onClick={() => setForm({ open: true, employee: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, employee: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>
