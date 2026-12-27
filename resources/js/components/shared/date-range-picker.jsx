@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
  * from, to, today: "Y-m-d". onApply({ from, to }) dipanggil setelah Terapkan.
  * maxDays membatasi panjang rentang yang boleh dipilih.
  */
-export function DateRangePicker({ id, from, to, today, maxDays = 366, onApply, className }) {
+export function DateRangePicker({ id, from, to, today, maxDays = 366, presets, onApply, className }) {
     const isMobile = useIsMobile();
     const [open, setOpen] = useState(false);
     const [range, setRange] = useState(undefined);
@@ -35,7 +35,7 @@ export function DateRangePicker({ id, from, to, today, maxDays = 366, onApply, c
         setOpen(false);
     };
 
-    const presets = [
+    const items = presets ?? [
         { label: '7 Hari Terakhir', value: () => daysAgoRange(today, 7) },
         { label: 'Bulan Ini', value: () => monthRange(today) },
         { label: 'Bulan Lalu', value: () => monthRange(today, -1) },
@@ -51,7 +51,7 @@ export function DateRangePicker({ id, from, to, today, maxDays = 366, onApply, c
             </PopoverTrigger>
             <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] p-0">
                 <div className="flex flex-wrap gap-2 border-b p-3">
-                    {presets.map((item) => (
+                    {items.map((item) => (
                         <Button key={item.label} type="button" size="sm" variant="secondary" onClick={() => preset(item.value())}>
                             {item.label}
                         </Button>

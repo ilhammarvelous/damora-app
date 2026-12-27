@@ -39,7 +39,7 @@ export default function PositionsIndex({ positions, filters }) {
                 title="Jabatan"
                 description="Daftar jabatan. Gunakan tombol Daftar karyawan untuk menentukan siapa yang memegang jabatan."
                 actions={
-                    <Button onClick={() => setForm({ open: true, position: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, position: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>

@@ -1,5 +1,10 @@
 <?php
 
+use App\Http\Controllers\AttendanceCardController;
+use App\Http\Controllers\AttendanceController;
+use App\Http\Controllers\AttendanceHistoryController;
+use App\Http\Controllers\AttendancePhotoController;
+use App\Http\Controllers\AttendanceRecapController;
 use App\Http\Controllers\LocationController;
 use App\Http\Controllers\WorkScheduleController;
 use App\Http\Controllers\EmployeeController;
@@ -80,6 +85,16 @@ Route::middleware('auth')->group(function () {
     Route::post('karyawan/{employee}/reset-kata-sandi', [EmployeeController::class, 'resetPassword'])->name('employees.password');
     Route::get('karyawan/{employee}/foto', EmployeePhotoController::class)->name('employees.photo');
     Route::get('karyawan/{employee}/jadwal', EmployeeScheduleController::class)->name('employees.schedule');
+
+    Route::get('kehadiran', [AttendanceController::class, 'index'])->name('attendance.index');
+    Route::get('kehadiran/riwayat', [AttendanceHistoryController::class, 'index'])->name('attendance.history');
+    Route::get('kehadiran/rekap', [AttendanceRecapController::class, 'index'])->name('attendance.recap');
+    Route::get('kehadiran/kartu/{employee}', AttendanceCardController::class)->whereNumber('employee')->name('attendance.card');
+    Route::post('kehadiran', [AttendanceController::class, 'store'])->name('attendance.store');
+    Route::get('kehadiran/{attendanceDay}', [AttendanceController::class, 'show'])->whereNumber('attendanceDay')->name('attendance.show');
+    Route::put('kehadiran/{attendanceDay}', [AttendanceController::class, 'update'])->whereNumber('attendanceDay')->name('attendance.update');
+    Route::delete('kehadiran/{attendanceDay}', [AttendanceController::class, 'destroy'])->whereNumber('attendanceDay')->name('attendance.destroy');
+    Route::get('kehadiran/{attendanceDay}/foto/{type}', AttendancePhotoController::class)->whereNumber('attendanceDay')->where('type', 'masuk|pulang')->name('attendance.photo');
 
     // Jadwal Kerja (papan mingguan) dan pengajuan jadwal shift
     Route::get('jadwal-kerja', [ScheduleBoardController::class, 'index'])->name('schedule-board.index');

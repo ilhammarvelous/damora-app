@@ -45,7 +45,7 @@ export default function WorkSchedulesIndex({ workSchedules, filters, defaults })
                                 Jadwal Kerja
                             </Link>
                         </Button>
-                        <Button onClick={() => setForm({ open: true, schedule: null })}>
+                        <Button variant="gradient" onClick={() => setForm({ open: true, schedule: null })}>
                             <PlusIcon />
                             Tambah Data
                         </Button>

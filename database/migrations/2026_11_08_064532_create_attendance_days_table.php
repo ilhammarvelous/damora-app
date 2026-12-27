@@ -28,6 +28,9 @@ return new class extends Migration
             $table->timestampTz('clock_out_at')->nullable();
             $table->integer('work_minutes')->nullable();
             $table->integer('late_minutes')->default(0);
+            $table->integer('early_leave_minutes')->default(0);
+            $table->smallInteger('scheduled_tolerance_minutes')->default(0); // salinan batas akhir presensi jadwal
+            $table->string('adjustment', 10)->default('normal');
             $table->string('status', 14);
             $table->foreignId('leave_request_id')->nullable()->constrained('leave_requests')->restrictOnDelete();
             $table->timestampTz('created_at')->useCurrent();
@@ -42,6 +45,8 @@ return new class extends Migration
         DB::statement("ALTER TABLE attendance_days ADD CONSTRAINT attendance_days_minutes_chk CHECK (late_minutes >= 0 AND (work_minutes IS NULL OR work_minutes >= 0))");
         DB::statement("ALTER TABLE attendance_days ADD CONSTRAINT attendance_days_sched_span_chk CHECK (scheduled_end_at IS NULL OR scheduled_start_at IS NULL OR scheduled_end_at > scheduled_start_at)");
         DB::statement("ALTER TABLE attendance_days ADD CONSTRAINT attendance_days_leave_chk CHECK ((status = 'izin') = (leave_request_id IS NOT NULL))");
+        DB::statement("ALTER TABLE attendance_days ADD CONSTRAINT attendance_days_adjustment_chk CHECK (adjustment IN ('normal', 'dispensasi'))");
+        DB::statement('ALTER TABLE attendance_days ADD CONSTRAINT attendance_days_early_leave_chk CHECK (early_leave_minutes >= 0 AND scheduled_tolerance_minutes >= 0)');
     }
 
     /**

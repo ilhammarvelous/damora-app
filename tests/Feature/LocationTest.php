@@ -175,12 +175,30 @@ class LocationTest extends TestCase
         $this->update($id, $this->payload(['name' => 'kantor b']))->assertSessionHasErrors('name');
     }
 
+    // public function test_unchanged_update_does_not_write_audit(): void
+    // {
+    //     $id = $this->insertLocation($this->company, 'Kantor A');
+
+    //     $this->update($id, $this->payload(['name' => 'Kantor A', 'landmark' => 'Depan toko', 'address' => 'Jl. Contoh 1']))
+    //         ->assertRedirect()->assertSessionHasNoErrors();
+
+    //     $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'Location', 'entity_id' => $id, 'action' => 'ubah']);
+    // }
+
     public function test_unchanged_update_does_not_write_audit(): void
     {
         $id = $this->insertLocation($this->company, 'Kantor A');
+        $row = DB::table('locations')->where('id', $id)->first();
 
-        $this->update($id, $this->payload(['name' => 'Kantor A', 'landmark' => 'Depan toko', 'address' => 'Jl. Contoh 1']))
-            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->update($id, [
+            'name' => $row->name,
+            'gps_mode' => $row->gps_mode,
+            'landmark' => $row->landmark,
+            'address' => $row->address,
+            'latitude' => $row->latitude,
+            'longitude' => $row->longitude,
+            'radius_m' => $row->radius_m,
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'Location', 'entity_id' => $id, 'action' => 'ubah']);
     }

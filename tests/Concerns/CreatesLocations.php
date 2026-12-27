@@ -34,6 +34,7 @@ trait CreatesLocations
     }
 
     // Log absensi mulai_lembur (tidak butuh foto) beserta hari absensinya
+        // Catatan masuk beserta hari absensinya (tanpa foto dan, untuk kantor Fleksibel, tanpa jarak)
     protected function insertAttendanceLog(Company $company, int $employeeId, int $locationId, bool $flexible = false, string $date = '2026-03-02'): int
     {
         $dayId = DB::table('attendance_days')->insertGetId([
@@ -45,8 +46,9 @@ trait CreatesLocations
             'idempotency_key' => (string) Str::uuid(),
             'attendance_day_id' => $dayId,
             'employee_id' => $employeeId,
-            'log_type' => 'mulai_lembur',
+            'log_type' => 'masuk',
             'location_id' => $locationId,
+            'recorded_by' => DB::table('users')->where('company_id', $company->id)->value('id'),
             'latitude' => -7.25,
             'longitude' => 112.75,
             'distance_m' => $flexible ? null : 10,

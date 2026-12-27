@@ -35,7 +35,7 @@ export default function DivisionsIndex({ divisions, filters }) {
                 title="Divisi"
                 description="Daftar divisi di perusahaan. Dipilih saat mengisi data karyawan."
                 actions={
-                    <Button onClick={() => setForm({ open: true, division: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, division: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>

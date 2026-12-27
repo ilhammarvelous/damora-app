@@ -132,6 +132,7 @@ final class CreateOvertimeRecord
                     'ends_at' => $endUtc,
                     'duration_minutes' => $minutes,
                     'attachment_file_id' => $file?->id,
+                    'attendance_day_id' => $data['attendance_day_id'] ?? null, // hanya dari kode, tidak dari input pengguna
                     'status' => OvertimeStatus::PENDING,
                     'requested_by' => $actor->id,
                 ])->save();

@@ -80,14 +80,15 @@ class LocationSchemaTest extends TestCase
         $flexible = $this->insertLocation($company, 'WFH', 'fleksibel');
         $fixed = $this->insertLocation($company, 'Kantor');
 
-        $log = function (int $location, array $geo, string $date) use ($company, $employee) {
+        $log = function (int $location, array $geo, string $date) use ($company, $employee, $owner) {
             $dayId = DB::table('attendance_days')->insertGetId([
                 'company_id' => $company->id, 'employee_id' => $employee, 'work_date' => $date, 'status' => 'tepat_waktu', 'late_minutes' => 0,
             ]);
 
             return DB::table('attendance_logs')->insert([
                 'idempotency_key' => (string) Str::uuid(), 'attendance_day_id' => $dayId, 'employee_id' => $employee,
-                'log_type' => 'mulai_lembur', 'location_id' => $location, 'latitude' => -7.25, 'longitude' => 112.75,
+                'log_type' => 'masuk', 'location_id' => $location, 'recorded_by' => $owner->id,
+                'latitude' => -7.25, 'longitude' => 112.75,
             ] + $geo);
         };
 

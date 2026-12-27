@@ -10,7 +10,11 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/80",
         gradient:
-            "bg-[linear-gradient(to_right,#1e40af,#2563eb,#38bdf8,#2563eb,#1e40af)] bg-size-[200%_100%] bg-position-[0%_0%] text-white shadow-sm shadow-blue-500/30 duration-700 ease-in-out hover:bg-position-[100%_0%] active:brightness-95",
+            "bg-clip-border bg-origin-border bg-[linear-gradient(to_right,#1e40af,#2563eb,#38bdf8,#2563eb,#1e40af)] bg-size-[200%_100%] bg-position-[0%_0%] text-white shadow-sm shadow-blue-500/30 duration-700 ease-in-out hover:bg-position-[100%_0%] active:brightness-95",
+            "gradient-green":
+                "bg-clip-border bg-origin-border bg-[linear-gradient(to_right,#166534,#16a34a,#4ade80,#16a34a,#166534)] bg-size-[200%_100%] bg-position-[0%_0%] text-white shadow-sm shadow-green-500/30 duration-700 ease-in-out hover:bg-position-[100%_0%] active:brightness-95",
+            "gradient-red":
+                "bg-clip-border bg-origin-border bg-[linear-gradient(to_right,#b91c1c,#ea580c,#fb923c,#ea580c,#b91c1c)] bg-size-[200%_100%] bg-position-[0%_0%] text-white shadow-sm shadow-red-500/30 duration-700 ease-in-out hover:bg-position-[100%_0%] active:brightness-95",
         outline:
           "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:bg-transparent dark:hover:bg-input/30",
         secondary:

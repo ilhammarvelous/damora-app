@@ -52,19 +52,19 @@ export default function ScheduleBoardIndex({ locations, location, tab, filters, 
                 description="Jadwal kerja karyawan per minggu. Klik kotak jadwal untuk melihat rincian jam masuk, pulang, istirahat, dan toleransi presensi."
                 actions={
                     <div className="flex flex-wrap gap-2">
-                        <Button asChild>
+                        <Button variant="gradient" asChild>
                             <Link href={createUrl}>
                                 <CalendarPlusIcon />
                                 Buat Jadwal Kerja
                             </Link>
                         </Button>
-                        <Button asChild variant="outline">
+                        <Button asChild variant="gradient-green">
                             <Link href={scheduleBoardRoutes.approvals}>
                                 <ApprovalIcon />
                                 Persetujuan Jadwal Kerja
                             </Link>
                         </Button>
-                        <Button asChild variant="secondary">
+                        <Button asChild variant="gradient-red">
                             <Link href={scheduleBoardRoutes.workSchedules}>
                                 <SettingsIcon />
                                 Master Jam Kerja

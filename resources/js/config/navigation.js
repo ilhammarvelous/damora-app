@@ -41,8 +41,8 @@ export const navigation = [
                 title: 'Kehadiran',
                 icon: ScheduleIcon,
                 ownerOnly: true,
-                // Submenu "Kehadiran" (absensi) dan "Lembur" menyusul saat modulnya dibuat
                 children: [
+                    { title: 'Kehadiran Harian', href: '/kehadiran' },
                     { title: 'Jadwal Kerja', href: '/jadwal-kerja' },
                     { title: 'Jam Kerja', href: '/jam-kerja' },
                     { title: 'Lembur', href: '/lembur' },

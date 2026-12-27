@@ -36,7 +36,7 @@ export default function DepartmentsIndex({ departments, filters }) {
                 title="Departemen"
                 description="Daftar departemen di perusahaan. Dipilih saat mengisi data karyawan."
                 actions={
-                    <Button onClick={() => setForm({ open: true, department: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, department: null })}>
                         <PlusIcon />
                         Tambah Data
                     </Button>

@@ -39,7 +39,7 @@ export default function ShiftSubmissionsIndex({ submissions, filters, counts }) 
                                 Jadwal Kerja
                             </Link>
                         </Button>
-                        <Button asChild>
+                        <Button variant="gradient" asChild>
                             <Link href={shiftSubmissionRoutes.create}>
                                 <CalendarPlusIcon />
                                 Buat Jadwal Kerja

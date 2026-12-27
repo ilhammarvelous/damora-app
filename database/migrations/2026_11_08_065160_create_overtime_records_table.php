@@ -29,6 +29,7 @@ return new class extends Migration
             $table->timestampTz('decided_at')->nullable();
             $table->text('decision_note')->nullable();
             $table->foreignId('payroll_item_id')->nullable()->constrained('payroll_items')->restrictOnDelete();
+            $table->foreignId('attendance_day_id')->nullable()->unique()->constrained('attendance_days')->restrictOnDelete(); // lembur yang dicatat lewat form kehadiran
             $table->timestampTz('created_at')->useCurrent();
             $table->timestampTz('updated_at')->useCurrent();
             $table->index(['company_id', 'status', 'starts_at']);

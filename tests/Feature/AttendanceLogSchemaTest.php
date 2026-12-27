@@ -31,13 +31,13 @@ class AttendanceLogSchemaTest extends TestCase
         $this->fail('Basis data seharusnya menolak data ini.');
     }
 
-    public function test_face_assignment_and_context_columns_are_gone(): void
+    public function test_obsolete_columns_are_gone_and_device_columns_exist(): void
     {
-        foreach (['face_score', 'face_threshold', 'face_reference_file_id', 'face_model_version', 'liveness_method', 'liveness_passed', 'assignment_id', 'context', 'scope_key'] as $column) {
+        foreach (['face_score', 'face_threshold', 'face_reference_file_id', 'face_model_version', 'liveness_method', 'liveness_passed', 'assignment_id', 'context', 'scope_key', 'server_time', 'source', 'via_website'] as $column) {
             $this->assertFalse(Schema::hasColumn('attendance_logs', $column), $column);
         }
 
-        foreach (['location_id', 'photo_file_id', 'distance_m', 'geofence_radius_m', 'within_geofence'] as $column) {
+        foreach (['recorded_by', 'occurred_at', 'location_id', 'photo_file_id', 'distance_m', 'device_info', 'ip_address'] as $column) {
             $this->assertTrue(Schema::hasColumn('attendance_logs', $column), $column);
         }
     }
@@ -50,7 +50,7 @@ class AttendanceLogSchemaTest extends TestCase
         $location = $this->insertLocation($company);
 
         $n = 0;
-        $insert = function (array $override = []) use (&$n, $company, $employee, $location) {
+        $insert = function (array $override = []) use (&$n, $company, $employee, $location, $owner) {
             $dayId = $override['attendance_day_id'] ?? DB::table('attendance_days')->insertGetId([
                 'company_id' => $company->id, 'employee_id' => $employee, 'work_date' => now()->addDays(++$n)->toDateString(),
                 'status' => 'tepat_waktu', 'late_minutes' => 0,
@@ -59,23 +59,24 @@ class AttendanceLogSchemaTest extends TestCase
 
             return DB::table('attendance_logs')->insert(array_merge([
                 'idempotency_key' => (string) Str::uuid(), 'attendance_day_id' => $dayId, 'employee_id' => $employee,
-                'log_type' => 'mulai_lembur', 'location_id' => $location, 'latitude' => -7.25, 'longitude' => 112.75,
+                'log_type' => 'masuk', 'location_id' => $location, 'recorded_by' => $owner->id,
             ], $override));
         };
 
-        $insert();
+        $insert();                                                                                                          // catatan owner: tanpa koordinat dan foto
+        $insert(['device_info' => 'DamoraMobile/1.0 (Android 14; Pixel 7)', 'latitude' => -7.25, 'longitude' => 112.75]);   // catatan dari mobile
         $firstDay = (int) DB::table('attendance_days')->value('id');
 
         $this->assertRejected(fn () => $insert(['attendance_day_id' => $firstDay]));         // jenis absen yang sama di hari yang sama
-        $this->assertRejected(fn () => $insert(['log_type' => 'masuk']));                    // masuk wajib berfoto
-        $this->assertRejected(fn () => $insert(['log_type' => 'terbang']));
-        $this->assertRejected(fn () => $insert(['location_id' => null]));                    // kantor wajib
-        $this->assertRejected(fn () => $insert(['latitude' => 120]));
-        $this->assertRejected(fn () => $insert(['longitude' => 200]));
+        $insert(['attendance_day_id' => $firstDay, 'log_type' => 'pulang']);                 // jenis lain di hari yang sama boleh
+        $this->assertRejected(fn () => $insert(['log_type' => 'mulai_lembur']));
+        $this->assertRejected(fn () => $insert(['latitude' => -7.25]));                      // koordinat setengah terisi
+        $this->assertRejected(fn () => $insert(['location_id' => null]));
+        $this->assertRejected(fn () => $insert(['latitude' => 120, 'longitude' => 112.75]));
         $this->assertRejected(fn () => $insert(['distance_m' => -1, 'geofence_radius_m' => 50, 'within_geofence' => true]));
         $this->assertRejected(fn () => $insert(['distance_m' => 10, 'geofence_radius_m' => null, 'within_geofence' => true]));
         $this->assertRejected(fn () => $insert(['gps_accuracy_m' => -5]));
 
-        $this->assertSame(1, DB::table('attendance_logs')->count());
+        $this->assertSame(3, DB::table('attendance_logs')->count());
     }
 }

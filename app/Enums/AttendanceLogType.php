@@ -8,14 +8,14 @@ enum AttendanceLogType: string
 {
     use HasOptions;
 
-    case CLOCK_IN = 'masuk';
-    case BREAK_START = 'mulai_istirahat';
-    case BREAK_END = 'selesai_istirahat';
-    case CLOCK_OUT = 'pulang';
-    case OVERTIME_START = 'mulai_lembur';
+    case CHECK_IN = 'masuk';
+    case CHECK_OUT = 'pulang';
 
-    // public function requiresFaceVerification(): bool
-    // {
-    //     return in_array($this->value, ['masuk', 'pulang'], true);
-    // }
+    public function label(): string
+    {
+        return match ($this) {
+            self::CHECK_IN => 'Masuk',
+            self::CHECK_OUT => 'Pulang',
+        };
+    }
 }
