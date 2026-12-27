@@ -45,9 +45,9 @@ export function RecapTable({ days, rows, from = 1, emptyMessage }) {
         <Table className="min-w-[1080px] table-fixed text-xs">
             <TableHeader>
                 <TableRow className="[&>th]:h-10">
-                    <TableHead className="w-10 text-center">No</TableHead>
-                    <TableHead className="w-[190px]">Karyawan</TableHead>
-                    <TableHead className="w-[120px]">Pola Default</TableHead>
+                    <TableHead className="w-10 text-center font-bold">No</TableHead>
+                    <TableHead className="w-[190px] font-bold">Karyawan</TableHead>
+                    <TableHead className="w-[120px] font-bold">Pola Default</TableHead>
                     {days.map((day) => (
                         <TableHead key={day.date} className={cn('w-[88px] text-center', weekend(day) && WEEKEND_BG)}>
                             <div>{WEEKDAY_ABBR[day.weekday % 7]}</div>
@@ -56,7 +56,7 @@ export function RecapTable({ days, rows, from = 1, emptyMessage }) {
                             </Badge>
                         </TableHead>
                     ))}
-                    <TableHead className="w-[90px]">Ringkasan</TableHead>
+                    <TableHead className="w-[90px] font-bold">Ringkasan</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>

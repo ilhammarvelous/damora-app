@@ -10,13 +10,13 @@ export function LocationTable({ locations, from = 1, emptyMessage, onEmployees, 
             <Table>
                 <TableHeader>
                     <TableRow>
-                        <TableHead className="w-12 text-center">No</TableHead>
-                        <TableHead>Nama</TableHead>
-                        <TableHead className="hidden md:table-cell">Alamat</TableHead>
-                        <TableHead className="hidden sm:table-cell">Radius</TableHead>
-                        <TableHead className="hidden sm:table-cell">Karyawan</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Aksi</TableHead>
+                        <TableHead className="w-12 text-center font-bold">No</TableHead>
+                        <TableHead className="font-bold">Nama</TableHead>
+                        <TableHead className="hidden md:table-cell font-bold">Alamat</TableHead>
+                        <TableHead className="hidden sm:table-cell font-bold">Radius</TableHead>
+                        <TableHead className="hidden sm:table-cell font-bold">Karyawan</TableHead>
+                        <TableHead className="font-bold">Status</TableHead>
+                        <TableHead className="text-right font-bold">Aksi</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>

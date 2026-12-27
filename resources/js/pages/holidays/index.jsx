@@ -35,7 +35,7 @@ export default function HolidaysIndex({ holidays, filters, years }) {
                 title="Hari Libur"
                 description="Tanggal libur perusahaan. Karyawan dijadwalkan libur pada tanggal ini, kecuali roster menetapkan sebaliknya."
                 actions={
-                    <Button onClick={() => setForm({ open: true, holiday: null })}>
+                    <Button variant="gradient" onClick={() => setForm({ open: true, holiday: null })}>
                         <PlusIcon />
                         Tambah Hari Libur
                     </Button>

@@ -12,14 +12,14 @@ export function OvertimeTable({ records, from = 1, emptyMessage, onReview, onDel
         <Table>
             <TableHeader>
                 <TableRow>
-                    <TableHead className="w-12 text-center">No</TableHead>
-                    <TableHead>Tgl / No. Lembur</TableHead>
-                    <TableHead>Nama Karyawan</TableHead>
-                    <TableHead>Jam Mulai</TableHead>
-                    <TableHead>Jam Selesai</TableHead>
-                    <TableHead className="hidden lg:table-cell">Alasan / Tugas</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Aksi</TableHead>
+                    <TableHead className="w-12 text-center font-bold">No</TableHead>
+                    <TableHead className="font-bold">Tgl / No. Lembur</TableHead>
+                    <TableHead className="font-bold">Nama Karyawan</TableHead>
+                    <TableHead className="font-bold">Jam Mulai</TableHead>
+                    <TableHead className="font-bold">Jam Selesai</TableHead>
+                    <TableHead className="hidden lg:table-cell font-bold">Alasan / Tugas</TableHead>
+                    <TableHead className="font-bold">Status</TableHead>
+                    <TableHead className="text-right font-bold">Aksi</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>

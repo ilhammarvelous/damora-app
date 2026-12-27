@@ -32,11 +32,11 @@ export function EmployeeTable({ employees, from = 1, emptyMessage, onSchedule, o
             <Table>
                 <TableHeader>
                     <TableRow>
-                        <TableHead className="w-12 text-center">No</TableHead>
-                        <TableHead>Karyawan</TableHead>
-                        <TableHead className="hidden md:table-cell">Kontak</TableHead>
-                        <TableHead className="hidden lg:table-cell">Tanggal Berakhir Kontrak</TableHead>
-                        <TableHead className="text-right">Aksi</TableHead>
+                        <TableHead className="w-12 text-center font-bold">No</TableHead>
+                        <TableHead className="font-bold">Karyawan</TableHead>
+                        <TableHead className="hidden md:table-cell font-bold">Kontak</TableHead>
+                        <TableHead className="hidden lg:table-cell font-bold">Tanggal Berakhir Kontrak</TableHead>
+                        <TableHead className="text-right font-bold">Aksi</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>

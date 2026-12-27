@@ -24,14 +24,14 @@ export function DailyTable({ rows, from = 1, emptyMessage, onCard, onAdd, onEdit
         <Table className="min-w-[1000px] table-fixed text-xs">
             <TableHeader>
                 <TableRow className="[&>th]:h-9">
-                    <TableHead className="w-10 text-center">No</TableHead>
-                    <TableHead className="w-[210px]">Karyawan</TableHead>
-                    <TableHead className="w-[120px]">Penempatan</TableHead>
-                    <TableHead className="w-[190px]">Jadwal Kerja</TableHead>
-                    <TableHead className="w-[100px] text-center">Presensi Masuk</TableHead>
-                    <TableHead className="w-[100px] text-center">Presensi Pulang</TableHead>
-                    <TableHead className="w-[140px] text-center">Status</TableHead>
-                    <TableHead className="w-[116px] text-right">Aksi</TableHead>
+                    <TableHead className="w-10 text-center text-sm font-bold">No</TableHead>
+                    <TableHead className="w-[150px] text-sm font-bold">Karyawan</TableHead>
+                    <TableHead className="w-[120px] text-sm font-bold">Penempatan</TableHead>
+                    <TableHead className="w-[150px] text-sm font-bold">Jadwal Kerja</TableHead>
+                    <TableHead className="w-[110px] text-sm font-bold text-center">Presensi Masuk</TableHead>
+                    <TableHead className="w-[110px] text-sm font-bold text-center">Presensi Pulang</TableHead>
+                    <TableHead className="w-[120px] text-sm font-bold text-center">Status</TableHead>
+                    <TableHead className="w-[95px] text-sm font-bold text-center">Aksi</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>
@@ -60,14 +60,17 @@ export function DailyTable({ rows, from = 1, emptyMessage, onCard, onAdd, onEdit
                             <TableCell className="align-top">
                                 <span className="flex items-center gap-1">
                                     <MapPinIcon className="size-3 shrink-0 text-red-500" />
-                                    <span className="truncate">{row.placement ?? '-'}</span>
+                                    <span className="truncate font-bold">{row.placement ?? '-'}</span>
                                 </span>
                             </TableCell>
                             <TableCell className="align-top">
                                 {row.schedule ? (
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1">
-                                            <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
+                                            <Badge
+                                                variant={row.schedule.type === 'shift' ? 'orange' : 'default'}
+                                                className="shrink-0 px-1 py-0 text-[10px]"
+                                            >
                                                 {row.schedule.type === 'shift' ? 'Shift' : 'Office'}
                                             </Badge>
                                             <span className="truncate font-semibold uppercase">{row.schedule.name}</span>

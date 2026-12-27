@@ -19,14 +19,14 @@ export function HistoryTable({ rows, from = 1, emptyMessage, onCard, onEdit, onD
         <Table className="min-w-[1080px] table-fixed text-xs">
             <TableHeader>
                 <TableRow className="[&>th]:h-9">
-                    <TableHead className="w-10 text-center">No</TableHead>
-                    <TableHead className="w-[104px]">Tanggal</TableHead>
-                    <TableHead className="w-[180px]">Karyawan</TableHead>
-                    <TableHead className="w-[132px]">Waktu Hadir</TableHead>
-                    <TableHead className="w-[132px]">Waktu Pulang</TableHead>
-                    <TableHead className="w-[110px]">Lokasi Kantor</TableHead>
-                    <TableHead className="w-[250px]">Keterangan</TableHead>
-                    <TableHead className="w-[116px] text-right">Aksi</TableHead>
+                    <TableHead className="w-10 text-center font-bold text-sm">No</TableHead>
+                    <TableHead className="w-[130px] font-bold text-sm">Tanggal</TableHead>
+                    <TableHead className="w-[180px] font-bold text-sm">Karyawan</TableHead>
+                    <TableHead className="w-[132px] font-bold text-sm">Waktu Hadir</TableHead>
+                    <TableHead className="w-[132px] font-bold text-sm">Waktu Pulang</TableHead>
+                    <TableHead className="w-[110px] font-bold text-sm">Lokasi Kantor</TableHead>
+                    <TableHead className="w-[250px] font-bold text-sm">Keterangan</TableHead>
+                    <TableHead className="w-[116px] text-right font-bold text-sm">Aksi</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>

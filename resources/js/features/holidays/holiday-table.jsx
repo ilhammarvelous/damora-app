@@ -10,9 +10,9 @@ export function HolidayTable({ holidays, emptyMessage, onEdit, onDelete }) {
             <Table>
                 <TableHeader>
                     <TableRow>
-                        <TableHead>Tanggal</TableHead>
-                        <TableHead>Nama hari libur</TableHead>
-                        <TableHead className="text-right">Aksi</TableHead>
+                        <TableHead className="font-bold">Tanggal</TableHead>
+                        <TableHead className="font-bold">Nama hari libur</TableHead>
+                        <TableHead className="text-right font-bold">Aksi</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>

@@ -12,13 +12,13 @@ export function SubmissionTable({ submissions, from = 1, emptyMessage, onReview 
             <Table>
                 <TableHeader>
                     <TableRow>
-                        <TableHead className="w-12 text-center">No</TableHead>
-                        <TableHead>Kantor</TableHead>
-                        <TableHead className="whitespace-nowrap">Periode Mulai</TableHead>
-                        <TableHead className="whitespace-nowrap">Periode Selesai</TableHead>
-                        <TableHead className="text-center">Manpower</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Aksi</TableHead>
+                        <TableHead className="w-12 text-center font-bold">No</TableHead>
+                        <TableHead className="font-bold">Kantor</TableHead>
+                        <TableHead className="font-bold">Periode Mulai</TableHead>
+                        <TableHead className="font-bold">Periode Selesai</TableHead>
+                        <TableHead className="text-center font-bold">Manpower</TableHead>
+                        <TableHead className="font-bold">Status</TableHead>
+                        <TableHead className="text-right font-bold">Aksi</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>
