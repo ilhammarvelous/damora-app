@@ -62,7 +62,7 @@ class AttendanceController extends Controller
         $resolved = $resolver->resolveRange($page, $date, $date);
 
         $days = AttendanceDay::query()->whereIn('employee_id', $ids)->where('work_date', $date)
-            ->with(['checkIn.location:id,name', 'checkOut'])->get()->keyBy('employee_id');
+            ->with(['checkIn.location:id,name', 'checkOut', 'leaveRequest:id,kind,absence_label,start_date,end_date,reason'])->get()->keyBy('employee_id');
 
         [$lower, $upper] = AttendancePresenter::bounds($date, $date, $timezone);
         $overtime = OvertimeRecord::query()->whereIn('employee_id', $ids)->where('status', 'disetujui')
@@ -77,6 +77,7 @@ class AttendanceController extends Controller
             $status = AttendancePresenter::status($day, $result, $date, $today);
             $attended = $day !== null && $day->clock_in_at !== null;
             $places = collect($placed->get($employee->id, []));
+            $leave = $status === 'izin' ? AttendancePresenter::leave($day?->leaveRequest) : null;
 
             return [
                 'employee' => [
@@ -94,7 +95,8 @@ class AttendanceController extends Controller
                 'check_in' => AttendancePresenter::log($day?->checkIn, $timezone),
                 'check_out' => AttendancePresenter::log($day?->checkOut, $timezone),
                 'status' => $status,
-                'status_label' => $status === null ? null : AttendancePresenter::LABELS[$status],
+                'status_label' => $status === null ? null : ($leave['absence_label'] ?? AttendancePresenter::LABELS[$status]),
+                'leave' => $leave,
                 'late_minutes' => $attended ? $day->late_minutes : 0,
                 'early_leave_minutes' => $attended ? $day->early_leave_minutes : 0,
                 'overtime' => $overtime->get($employee->id, collect())->map(fn ($o) => AttendancePresenter::overtime($o, $timezone))->values(),

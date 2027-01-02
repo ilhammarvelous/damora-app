@@ -2,45 +2,36 @@
 
 namespace Tests\Feature;
 
-use App\Actions\LeaveRequests\CreateLeaveRequest;
-use App\Enums\LeaveRequestStatus;
 use App\Enums\UserRole;
 use App\Models\Company;
-use App\Models\Employee;
 use App\Models\LeaveType;
-use App\Models\WorkSchedule;
 use App\Models\User;
-use App\Services\Schedule\AttendanceLock;
-use Illuminate\Auth\Access\AuthorizationException;
+use App\Models\WorkSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Concerns\CreatesLeaves;
-use Tests\Concerns\CreatesWorkSchedules;
 use Tests\Concerns\CreatesTenants;
+use Tests\Concerns\CreatesWorkSchedules;
 use Tests\TestCase;
 
-/*
- * Kalender uji (tetap, tidak bergantung tanggal hari ini):
- *   Senin 2030-04-29 sampai Jumat 2030-05-03 (Rabu 2030-05-01), Sabtu 2030-05-04, Minggu 2030-05-05
- *   Senin 2030-05-06 sampai Jumat 2030-05-10
- *   Senin 2030-06-03 sampai Jumat 2030-06-07, Senin 2030-06-10 sampai Jumat 2030-06-14
- *   Masa lalu: Senin 2024-03-04 sampai Jumat 2024-03-08
- * Shift default berlaku Senin sampai Jumat.
- */
 class LeaveRequestTest extends TestCase
 {
     use CreatesLeaves;
-    use CreatesWorkSchedules;
     use CreatesTenants;
+    use CreatesWorkSchedules;
     use RefreshDatabase;
+
+    private const PDF = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
+    private const SUBMIT_NOTE = 'Pengajuan Izin/Cuti dibuat';
+    private const DIRECT_NOTE = 'Persetujuan langsung oleh owner perusahaan';
 
     private Company $company;
     private User $owner;
-    private LeaveType $izin;
-    private WorkSchedule $office;
+    private LeaveType $type;
+    private WorkSchedule $schedule;
+    private int $employee;
 
     protected function setUp(): void
     {
@@ -49,702 +40,604 @@ class LeaveRequestTest extends TestCase
         Storage::fake('local');
 
         $this->company = $this->createCompany('PT A');
+        DB::table('companies')->where('id', $this->company->id)->update(['timezone' => 'Asia/Jakarta']);
+        $this->company->refresh();
         $this->owner = $this->createOwner($this->company);
-        $this->office = $this->makeOffice($this->company, 'Office Hour', [1, 2, 3, 4, 5], '08:00', '16:00');
-        $this->izin = $this->makeLeaveType($this->company, 'Izin', 'izin', 3.0);
+        $this->type = $this->makeLeaveType($this->company, 'Cuti Tahunan', 12);
+        $this->schedule = $this->makeOffice($this->company, 'Office Hour', [1, 2, 3, 4, 5], '08:00', '16:00');
+        $this->employee = $this->staff('K001');
     }
 
-    private function employeeId(string $code = 'K001'): int
+    private function staff(string $code): int
     {
-        $id = $this->insertEmployee($this->company, $this->owner, $code, active: true);
-        $this->assignSchedule($id, $this->office); // jam kerja Office: Senin sampai Jumat
+        $id = $this->insertEmployee($this->company, $this->owner, $code, true);
+        $this->assignSchedule($id, $this->schedule);
 
         return $id;
     }
 
     /** @return array<string, mixed> */
-    private function payload(int $employeeId, ?int $typeId, string $from, string $to, array $override = []): array
+    private function payload(array $override = []): array
     {
         return array_merge([
-            'employee_id' => $employeeId,
-            'leave_type_id' => $typeId ?? $this->izin->id,
-            'start_date' => $from,
-            'end_date' => $to,
-            'reason' => 'Keperluan keluarga',
-            'approve_now' => true,
+            'kind' => 'cuti', 'employee_id' => $this->employee, 'leave_type_id' => $this->type->id,
+            'start_date' => '2030-04-29', 'end_date' => '2030-05-03', 'reason' => 'Liburan keluarga', // Senin sampai Jumat
         ], $override);
     }
 
-    private function store(array $payload)
+    private function store(array $override = [])
     {
-        return $this->actingAs($this->owner)->post(route('leave-requests.store'), $payload);
+        return $this->actingAs($this->owner)->post(route('leave-requests.store'), $this->payload($override));
     }
 
-    private function decide(int $id, array $body)
+    private function change(int $id, array $override = [])
     {
-        return $this->actingAs($this->owner)->patch(route('leave-requests.decide', $id), $body);
+        $base = ['leave_type_id' => $this->type->id, 'start_date' => '2030-04-29', 'end_date' => '2030-05-03', 'reason' => 'Liburan keluarga'];
+
+        return $this->actingAs($this->owner)->put(route('leave-requests.update', $id), array_merge($base, $override));
     }
 
-    private function cancel(int $id, array $body)
+    private function approve(int $id, array $body = [])
     {
-        return $this->actingAs($this->owner)->patch(route('leave-requests.cancel', $id), $body);
+        return $this->actingAs($this->owner)->post(route('leave-requests.approve', $id), $body);
     }
 
-    private function lastLeave(): object
+    private function reject(int $id, array $body = ['decision_note' => 'Tidak disetujui'])
     {
-        return DB::table('leave_requests')->orderByDesc('id')->first();
+        return $this->actingAs($this->owner)->post(route('leave-requests.reject', $id), $body);
     }
 
-    public function test_owner_records_and_approves_leave_marking_work_days(): void
+    private function cancel(int $id, array $body = ['decision_note' => 'Salah input'])
     {
-        $employee = $this->employeeId();
-
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-03'))
-            ->assertRedirect()->assertSessionHasNoErrors()
-            ->assertSessionHas('success', 'Izin berhasil dicatat dan disetujui.');
-
-        $leave = $this->lastLeave();
-        $this->assertSame($this->company->id, $leave->company_id);
-        $this->assertSame($employee, $leave->employee_id);
-        $this->assertSame('disetujui', $leave->status);
-        $this->assertSame('5.0', $leave->total_days);
-        $this->assertSame($this->owner->id, $leave->requested_by);
-        $this->assertSame($this->owner->id, $leave->decided_by);
-        $this->assertNotNull($leave->decided_at);
-
-        $this->assertSame([
-            '2030-04-29' => 'izin', '2030-04-30' => 'izin', '2030-05-01' => 'izin', '2030-05-02' => 'izin', '2030-05-03' => 'izin',
-        ], $this->attendanceByDate($employee));
-        $this->assertSame(5, DB::table('attendance_days')->where('leave_request_id', $leave->id)->count());
-        $this->assertNotNull(DB::table('attendance_days')->where('leave_request_id', $leave->id)->value('schedule_id'));
-
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $leave->id, 'action' => 'buat', 'actor_user_id' => $this->owner->id]);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $leave->id, 'action' => 'setujui']);
+        return $this->actingAs($this->owner)->post(route('leave-requests.cancel', $id), $body);
     }
 
-    public function test_leave_can_be_recorded_as_pending_without_marking_days(): void
+    private function leave(?int $id = null): object
     {
-        $employee = $this->employeeId();
-
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-08', ['approve_now' => false]))
-            ->assertRedirect()->assertSessionHasNoErrors()
-            ->assertSessionHas('success', 'Pengajuan izin berhasil dicatat dan menunggu keputusan.');
-
-        $leave = $this->lastLeave();
-        $this->assertSame('menunggu', $leave->status);
-        $this->assertNull($leave->decided_by);
-        $this->assertNull($leave->decided_at);
-        $this->assertSame([], $this->attendanceByDate($employee));
-        $this->assertDatabaseMissing('audit_logs', ['entity_id' => $leave->id, 'entity_type' => 'LeaveRequest', 'action' => 'setujui']);
+        return $id === null ? DB::table('leave_requests')->orderByDesc('id')->first() : DB::table('leave_requests')->where('id', $id)->first();
     }
 
-    public function test_employee_can_submit_for_self_as_pending_but_not_approve_or_submit_for_others(): void
+    /** @return list<string> */
+    private function events(int $id): array
     {
-        $mine = $this->employeeId('K001');
-        $others = $this->employeeId('K002');
-        $mineModel = Employee::withoutGlobalScopes()->listing()->findOrFail($mine);
-        $othersModel = Employee::withoutGlobalScopes()->listing()->findOrFail($others);
-        $user = User::findOrFail($mineModel->user_id);
-        $action = app(CreateLeaveRequest::class);
-        $data = ['leave_type_id' => $this->izin->id, 'start_date' => '2030-05-06', 'end_date' => '2030-05-07', 'reason' => 'Urusan keluarga'];
-
-        $result = $action->execute($user, $mineModel, $data, null, false);
-
-        $this->assertFalse($result['approved']);
-        $this->assertSame(LeaveRequestStatus::PENDING, $result['leave']->status);
-        $this->assertDatabaseHas('leave_requests', ['id' => $result['leave']->id, 'employee_id' => $mine, 'requested_by' => $user->id, 'status' => 'menunggu', 'decided_by' => null]);
-
-        foreach ([[$mineModel, true], [$othersModel, false]] as [$target, $approve]) {
-            try {
-                $action->execute($user, $target, array_merge($data, ['start_date' => '2030-05-13', 'end_date' => '2030-05-14']), null, $approve);
-                $this->fail('Karyawan seharusnya tidak diizinkan.');
-            } catch (AuthorizationException) {
-                $this->addToAssertionCount(1);
-            }
-        }
-
-        $this->assertDatabaseCount('leave_requests', 1);
+        return DB::table('leave_request_events')->where('leave_request_id', $id)->orderBy('id')->pluck('action')->all();
     }
 
-    public function test_holidays_and_weekends_are_not_counted(): void
+    /** @return list<string> */
+    private function leaveDays(int $employee): array
     {
-        $employee = $this->employeeId();
-        $this->makeHoliday($this->company, '2030-05-01', 'Libur Uji');
-
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-05'))->assertSessionHasNoErrors();
-
-        $this->assertSame('4.0', $this->lastLeave()->total_days);
-        $this->assertSame(['2030-04-29', '2030-04-30', '2030-05-02', '2030-05-03'], array_keys($this->attendanceByDate($employee)));
+        return DB::table('attendance_days')->where('employee_id', $employee)->where('status', 'izin')->orderBy('work_date')->pluck('work_date')
+            ->map(fn ($date) => substr((string) $date, 0, 10))->all();
     }
 
-    public function test_range_without_work_days_is_rejected(): void
+    private function pdf(string $name = 'surat.pdf'): UploadedFile
     {
-        $employee = $this->employeeId();
+        return UploadedFile::fake()->createWithContent($name, self::PDF);
+    }
 
-        $this->store($this->payload($employee, null, '2030-05-04', '2030-05-05'))->assertSessionHasErrors('start_date');
+    public function test_owner_creates_a_pending_cuti_with_history_and_audit(): void
+    {
+        $this->store()->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_starts_with($m, 'Pengajuan cuti berhasil dibuat dan menunggu persetujuan.') && ! str_contains($m, 'Perhatian'));
+
+        $row = $this->leave();
+        $this->assertSame($this->company->id, $row->company_id);
+        $this->assertSame($this->employee, $row->employee_id);
+        $this->assertSame('cuti', $row->kind);
+        $this->assertSame($this->type->id, $row->leave_type_id);
+        $this->assertSame('Cuti Tahunan', $row->absence_label);
+        $this->assertSame(5.0, (float) $row->total_days);
+        $this->assertSame('menunggu', $row->status);
+        $this->assertSame('Liburan keluarga', $row->reason);
+        $this->assertSame($this->owner->id, $row->requested_by);
+        $this->assertNull($row->decided_by);
+
+        $event = DB::table('leave_request_events')->first();
+        $this->assertSame('submit', $event->action);
+        $this->assertSame(self::SUBMIT_NOTE, $event->note);
+        $this->assertSame($this->owner->id, $event->user_id);
+
+        $this->assertDatabaseCount('attendance_days', 0); // belum tercatat sebelum disetujui
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $row->id, 'action' => 'buat', 'actor_user_id' => $this->owner->id]);
+    }
+
+    public function test_izin_uses_a_free_text_type_and_ignores_the_master_type(): void
+    {
+        $this->store(['kind' => 'izin', 'absence_label' => '  Sakit  ', 'leave_type_id' => $this->type->id, 'end_date' => '2030-04-30'])
+            ->assertSessionHasNoErrors()->assertSessionHas('success', fn (string $m) => str_starts_with($m, 'Pengajuan izin berhasil dibuat'));
+
+        $row = $this->leave();
+        $this->assertSame('izin', $row->kind);
+        $this->assertSame('Sakit', $row->absence_label);
+        $this->assertNull($row->leave_type_id);
+        $this->assertSame(2.0, (float) $row->total_days);
+    }
+
+    public function test_only_scheduled_work_days_and_not_holidays_are_counted(): void
+    {
+        $this->insertHoliday($this->company, '2030-05-01', 'Hari Uji');
+
+        $this->store(['end_date' => '2030-05-05'])->assertSessionHasNoErrors(); // Senin sampai Minggu
+
+        $this->assertSame(4.0, (float) $this->leave()->total_days);              // Senin, Selasa, Kamis, Jumat
+    }
+
+    public function test_invalid_input_is_rejected_without_leaving_anything(): void
+    {
+        $this->store(['kind' => null])->assertSessionHasErrors('kind');
+        $this->store(['kind' => 'sakit'])->assertSessionHasErrors('kind');
+        $this->store(['employee_id' => null])->assertSessionHasErrors('employee_id');
+        $this->store(['leave_type_id' => null])->assertSessionHasErrors('leave_type_id');
+        $this->store(['leave_type_id' => 999999])->assertSessionHasErrors('leave_type_id');
+        $this->store(['kind' => 'izin', 'leave_type_id' => null, 'absence_label' => ''])->assertSessionHasErrors('absence_label');
+        $this->store(['kind' => 'izin', 'leave_type_id' => null, 'absence_label' => str_repeat('a', 101)])->assertSessionHasErrors('absence_label');
+        $this->store(['start_date' => '29/04/2030'])->assertSessionHasErrors('start_date');
+        $this->store(['end_date' => '2030-04-28'])->assertSessionHasErrors('end_date');
+        $this->store(['end_date' => '2031-05-05'])->assertSessionHasErrors('end_date');                                       // lebih dari 366 hari
+        $this->store(['start_date' => '2030-05-04', 'end_date' => '2030-05-05'])->assertSessionHasErrors('start_date');       // akhir pekan saja
+        $this->store(['reason' => str_repeat('a', 1001)])->assertSessionHasErrors('reason');
+        $this->store(['attachment' => UploadedFile::fake()->createWithContent('palsu.pdf', 'bukan pdf')])->assertSessionHasErrors('attachment');
+        $this->store(['attachment' => UploadedFile::fake()->create('besar.pdf', 3000, 'application/pdf')])->assertSessionHasErrors('attachment');
 
         $this->assertDatabaseCount('leave_requests', 0);
+        $this->assertDatabaseCount('leave_request_events', 0);
+        $this->assertDatabaseCount('files', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
-    public function test_invalid_input_is_rejected_without_creating_anything(): void
-    {
-        $employee = $this->employeeId();
-        $post = fn (array $override) => $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10', $override));
-
-        $post(['reason' => ''])->assertSessionHasErrors('reason');
-        $post(['reason' => str_repeat('a', 1001)])->assertSessionHasErrors('reason');
-        $post(['start_date' => '06/05/2030'])->assertSessionHasErrors('start_date');
-        $post(['start_date' => '1999-01-01'])->assertSessionHasErrors('start_date');
-        $post(['end_date' => '2030-05-01'])->assertSessionHasErrors('end_date');
-        $post(['start_date' => '2030-01-01', 'end_date' => '2030-06-01'])->assertSessionHasErrors('end_date'); // lebih dari 120 hari
-        $post(['leave_type_id' => null])->assertSessionHasErrors('leave_type_id');
-        $post(['employee_id' => null])->assertSessionHasErrors('employee_id');
-        $post(['approve_now' => null])->assertSessionHasErrors('approve_now');
-
-        $this->assertDatabaseCount('leave_requests', 0);
-        $this->assertDatabaseCount('attendance_days', 0);
-    }
-
-    public function test_employee_and_type_must_belong_to_this_company_and_be_active(): void
+    public function test_employee_and_type_must_belong_to_this_company_and_be_able_to_work(): void
     {
         $other = $this->createCompany('PT B');
         $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $foreignEmployee = $this->insertEmployee($other, $otherOwner, 'K001', active: true);
-        $foreignType = $this->makeLeaveType($other, 'Milik B');
-        $inactiveEmployee = $this->insertEmployee($this->company, $this->owner, 'K009', active: false);
-        $inactiveType = $this->makeLeaveType($this->company, 'Nonaktif', 'cuti', null, active: false);
-        $mine = $this->employeeId();
+        $foreignEmployee = $this->insertEmployee($other, $otherOwner, 'K001', true);
+        $foreignType = $this->makeLeaveType($other, 'Milik B', 10);
+        $inactive = $this->insertEmployee($this->company, $this->owner, 'K009', false);
+        $unscheduled = $this->insertEmployee($this->company, $this->owner, 'K010', true);
 
-        $this->store($this->payload($foreignEmployee, null, '2030-05-06', '2030-05-10'))->assertSessionHasErrors('employee_id');
-        $this->store($this->payload($mine, $foreignType->id, '2030-05-06', '2030-05-10'))->assertSessionHasErrors('leave_type_id');
-        $this->store($this->payload($inactiveEmployee, null, '2030-05-06', '2030-05-10'))->assertSessionHasErrors('employee_id');
-        $this->store($this->payload($mine, $inactiveType->id, '2030-05-06', '2030-05-10'))->assertSessionHasErrors('leave_type_id');
+        $this->store(['employee_id' => $foreignEmployee])->assertSessionHasErrors('employee_id');
+        $this->store(['employee_id' => 999999])->assertSessionHasErrors('employee_id');
+        $this->store(['employee_id' => $inactive])->assertSessionHasErrors('employee_id');
+        $this->store(['leave_type_id' => $foreignType->id])->assertSessionHasErrors('leave_type_id');
+        $this->store(['employee_id' => $unscheduled])->assertSessionHasErrors('start_date');                                    // tanpa jam kerja tidak punya hari kerja
 
         $this->assertDatabaseCount('leave_requests', 0);
     }
 
     public function test_overlapping_active_requests_are_rejected_but_inactive_ones_are_not(): void
     {
-        $employee = $this->employeeId();
+        $this->store()->assertSessionHasNoErrors();
+        $first = (int) $this->leave()->id;
 
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-03', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $first = (int) $this->lastLeave()->id;
-
-        $this->store($this->payload($employee, null, '2030-05-02', '2030-05-06'))->assertSessionHasErrors('start_date');
+        $this->store(['start_date' => '2030-05-02', 'end_date' => '2030-05-06'])->assertSessionHasErrors('start_date');
+        $this->store(['kind' => 'izin', 'leave_type_id' => null, 'absence_label' => 'Sakit', 'start_date' => '2030-05-03', 'end_date' => '2030-05-03'])->assertSessionHasErrors('start_date');
         $this->assertDatabaseCount('leave_requests', 1);
 
-        // Setelah dibatalkan, rentang itu bebas dipakai
-        $this->cancel($first, ['reason' => 'Salah tanggal'])->assertSessionHasNoErrors();
-        $this->store($this->payload($employee, null, '2030-05-02', '2030-05-06'))->assertSessionHasNoErrors();
+        $this->store(['start_date' => '2030-05-06', 'end_date' => '2030-05-07'])->assertSessionHasNoErrors();                  // menempel setelahnya
+        $this->store(['employee_id' => $this->staff('K002')])->assertSessionHasNoErrors();                                      // karyawan lain, tanggal sama
 
-        // Berurutan tanpa tumpang tindih
-        $this->store($this->payload($employee, null, '2030-05-07', '2030-05-08'))->assertSessionHasNoErrors();
+        $this->reject($first)->assertSessionHasNoErrors();
+        $this->store()->assertSessionHasNoErrors();                                                                             // yang ditolak tidak menghalangi
 
-        $this->assertDatabaseCount('leave_requests', 3);
+        $this->assertDatabaseCount('leave_requests', 4);
     }
 
-    public function test_existing_attendance_blocks_but_absent_days_can_be_corrected(): void
+    public function test_warnings_never_block_a_request(): void
     {
-        $employee = $this->employeeId();
-        $this->insertAttendanceDay($this->company, $employee, '2024-03-06', 'tepat_waktu');
+        // Melebihi batas jenis cuti
+        $short = $this->makeLeaveType($this->company, 'Cuti Pendek', 3);
+        $this->store(['leave_type_id' => $short->id])->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_contains($m, 'Perhatian') && str_contains($m, 'melebihi batas jenis "Cuti Pendek" (3 hari)'));
+        $this->assertDatabaseCount('leave_requests', 1);
 
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08'))->assertSessionHasErrors('start_date');
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08', ['approve_now' => false]))->assertSessionHasErrors('start_date');
-        $this->assertDatabaseCount('leave_requests', 0);
-        $this->assertSame(['2024-03-06' => 'tepat_waktu'], $this->attendanceByDate($employee));
-
-        // Hari berstatus alpa boleh dikoreksi menjadi izin
-        DB::table('attendance_days')->where('employee_id', $employee)->delete();
-        $this->insertAttendanceDay($this->company, $employee, '2024-03-05', 'alpa');
-
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08'))->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->count()); // tidak ada baris ganda
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->where('status', 'izin')->count());
-        $this->assertNotNull(DB::table('attendance_days')->where('employee_id', $employee)->where('work_date', '2024-03-05')->value('leave_request_id'));
-    }
-
-    public function test_marked_leave_days_do_not_lock_schedule_changes(): void
-    {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-03'))->assertSessionHasNoErrors();
-        $lock = app(AttendanceLock::class);
-
-        $this->assertFalse($lock->hasAttendance([$employee], '2030-04-29', '2030-05-03'));
-        $this->assertSame([], $lock->lockedMap([$employee], '2030-04-29', '2030-05-03'));
-
-        $this->insertAttendanceDay($this->company, $employee, '2030-05-06', 'tepat_waktu');
-
-        $this->assertTrue($lock->hasAttendance([$employee], '2030-05-06', '2030-05-06'));
-        $this->assertSame(["{$employee}|2030-05-06" => true], $lock->lockedMap([$employee], '2030-04-29', '2030-05-10'));
-    }
-
-    public function test_quota_warning_is_given_but_request_is_not_rejected(): void
-    {
-        $employee = $this->employeeId();
-
-        $this->store($this->payload($employee, null, '2030-06-03', '2030-06-07', ['approve_now' => false]))
-            ->assertRedirect()->assertSessionHasNoErrors()
-            ->assertSessionHas('success', fn (string $message) => str_contains($message, 'menunggu keputusan')
-                && str_contains($message, 'Juni 2030')
-                && str_contains($message, 'menjadi 5 hari dari kuota 3 hari')
-                && str_contains($message, 'kelebihan 2 hari'));
-
-        $this->decide((int) $this->lastLeave()->id, ['decision' => 'approve'])->assertSessionHasNoErrors();
-
-        // Pemakaian yang sudah disetujui ikut dihitung pada pengajuan berikutnya
-        $this->store($this->payload($employee, null, '2030-06-10', '2030-06-14'))
-            ->assertRedirect()->assertSessionHasNoErrors()
-            ->assertSessionHas('success', fn (string $message) => str_contains($message, 'menjadi 10 hari') && str_contains($message, 'kelebihan 7 hari'));
-
+        // Melebihi hak cuti tahunan karyawan: tetap diterima, kelebihannya menjadi cuti tambahan
+        DB::table('employees')->where('id', $this->employee)->update(['annual_leave_days' => 2]);
+        $this->store(['start_date' => '2030-05-06', 'end_date' => '2030-05-10'])->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_contains($m, 'Melebihi hak cuti tahun 2030') && str_contains($m, 'hak 2 hari') && str_contains($m, 'Sisa cuti menjadi -3 hari'));
         $this->assertDatabaseCount('leave_requests', 2);
+
+        // Izin melebihi kuota bulanan (3 hari): tetap diterima dengan informasi pemotongan gaji
+        $other = $this->staff('K002');
+        $this->store(['employee_id' => $other, 'kind' => 'izin', 'leave_type_id' => null, 'absence_label' => 'Sakit', 'start_date' => '2030-05-06', 'end_date' => '2030-05-10'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_contains($m, 'Perhatian') && str_contains($m, 'melebihi kuota 3 hari') && str_contains($m, 'dipotong saat penggajian'));
+
+        DB::table('companies')->where('id', $this->company->id)->update(['monthly_izin_quota_days' => null]);
+        $third = $this->staff('K003');
+        $this->store(['employee_id' => $third, 'kind' => 'izin', 'leave_type_id' => null, 'absence_label' => 'Sakit', 'start_date' => '2030-05-06', 'end_date' => '2030-05-10'])
+            ->assertSessionHas('success', fn (string $m) => ! str_contains($m, 'Perhatian'));
     }
 
-    public function test_quota_is_counted_per_calendar_month_and_only_for_counted_types(): void
+    public function test_attachment_is_stored_with_retention_and_images_are_reencoded(): void
     {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
+        $this->store(['attachment' => $this->pdf()])->assertSessionHasNoErrors();
 
-        // April 2 hari dan Mei 3 hari: tidak ada bulan yang melewati kuota 3 hari
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-03'))
-            ->assertSessionHas('success', 'Izin berhasil dicatat dan disetujui.');
-
-        // Jenis yang tidak dihitung ke kuota tidak pernah memberi peringatan
-        $this->store($this->payload($employee, $sakit->id, '2030-06-03', '2030-06-14'))
-            ->assertSessionHas('success', 'Izin berhasil dicatat dan disetujui.');
-    }
-
-    public function test_attachment_rules_and_storage(): void
-    {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null, requiresAttachment: true);
-        $post = fn (array $override) => $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-10', $override));
-
-        $post([])->assertSessionHasErrors('attachment'); // wajib untuk jenis ini
-        $post(['attachment' => UploadedFile::fake()->create('besar.pdf', 3000, 'application/pdf')])->assertSessionHasErrors('attachment');
-        $post(['attachment' => UploadedFile::fake()->createWithContent('palsu.pdf', 'ini bukan pdf')])->assertSessionHasErrors('attachment');
-        $post(['attachment' => UploadedFile::fake()->create('dokumen.docx', 10, 'application/msword')])->assertSessionHasErrors('attachment');
-        $this->assertDatabaseCount('leave_requests', 0);
-        // $this->assertDatabaseCount('files', 0);
-        $this->assertDatabaseMissing('files', ['purpose' => 'leave_attachment']);
-        $this->assertSame([], Storage::disk('local')->allFiles());
-
-        $pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
-        $post(['attachment' => UploadedFile::fake()->createWithContent('Surat Dokter.pdf', $pdf)])->assertRedirect()->assertSessionHasNoErrors();
-
-        $leave = $this->lastLeave();
-        $file = DB::table('files')->where('id', $leave->attachment_file_id)->first();
+        $file = DB::table('files')->where('id', $this->leave()->attachment_file_id)->first();
         $this->assertSame('leave_attachment', $file->purpose);
         $this->assertSame('application/pdf', $file->mime_type);
-        $this->assertSame($this->company->id, $file->company_id);
-        $this->assertSame('2031-05-10', $file->retain_until); // hari terakhir izin ditambah 12 bulan
-        $this->assertMatchesRegularExpression('#^leave-attachment/\d+/[a-z0-9]{12}_surat-dokter\.pdf$#', $file->storage_key);
-        $this->assertSame($pdf, Storage::disk('local')->get($file->storage_key));
+        $this->assertSame('2031-05-03', substr((string) $file->retain_until, 0, 10)); // 12 bulan setelah hari terakhir
+        Storage::disk('local')->assertExists($file->storage_key);
+
+        $this->store(['employee_id' => $this->staff('K002'), 'attachment' => UploadedFile::fake()->image('foto.png', 600, 600)])->assertSessionHasNoErrors();
+        $this->assertSame('image/jpeg', DB::table('files')->where('id', $this->leave()->attachment_file_id)->value('mime_type'));
+
+        // Pengajuan yang gagal karena bertumpuk tidak meninggalkan berkas
+        $before = count(Storage::disk('local')->allFiles());
+        $this->store(['attachment' => $this->pdf('lagi.pdf')])->assertSessionHasErrors('start_date');
+        $this->assertCount($before, Storage::disk('local')->allFiles());
+        $this->assertDatabaseCount('files', 2);
     }
 
-    public function test_image_attachment_is_reencoded_as_jpeg(): void
+    public function test_approval_marks_attendance_and_logs_the_history(): void
     {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
 
-        $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-08', [
-            'attachment' => UploadedFile::fake()->image('surat.png', 2000, 1000),
-        ]))->assertSessionHasNoErrors();
+        $this->approve($id)->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_starts_with($m, 'Pengajuan disetujui dan hari izin tercatat di kehadiran.'));
 
-        $file = DB::table('files')->where('purpose', 'leave_attachment')->first();
-        $this->assertSame('image/jpeg', $file->mime_type);
-        $info = getimagesizefromstring(Storage::disk('local')->get($file->storage_key));
-        $this->assertSame(IMAGETYPE_JPEG, $info[2]);
-        $this->assertSame(1280, $info[0]);
+        $row = $this->leave($id);
+        $this->assertSame('disetujui', $row->status);
+        $this->assertSame($this->owner->id, $row->decided_by);
+        $this->assertNotNull($row->decided_at);
+        $this->assertNull($row->decision_note);
+
+        $this->assertSame(['2030-04-29', '2030-04-30', '2030-05-01', '2030-05-02', '2030-05-03'], $this->leaveDays($this->employee));
+        $day = DB::table('attendance_days')->where('employee_id', $this->employee)->first();
+        $this->assertSame($id, $day->leave_request_id);
+        $this->assertSame($this->schedule->id, $day->schedule_id);
+
+        $this->assertSame(['submit', 'approved'], $this->events($id));
+        $this->assertSame(self::DIRECT_NOTE, DB::table('leave_request_events')->where('action', 'approved')->value('note'));
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'setujui']);
+
+        // Sudah diputuskan: tidak bisa diputuskan lagi
+        $this->approve($id)->assertSessionHasErrors('leave_request');
+        $this->reject($id)->assertSessionHasErrors('leave_request');
+        $this->assertSame('disetujui', $this->leave($id)->status);
+
+        // Catatan dari owner dipakai sebagai catatan riwayat
+        $second = $this->staff('K002');
+        $this->store(['employee_id' => $second])->assertSessionHasNoErrors();
+        $this->approve((int) $this->leave()->id, ['decision_note' => 'Silakan'])->assertSessionHasNoErrors();
+        $this->assertSame('Silakan', $this->leave()->decision_note);
+        $this->assertSame('Silakan', DB::table('leave_request_events')->where('action', 'approved')->orderByDesc('id')->value('note'));
     }
 
-    public function test_failed_creation_leaves_no_file_behind(): void
+    public function test_approval_recalculates_days_and_checks_attendance_state(): void
     {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
-        $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-10', ['approve_now' => false]))->assertSessionHasNoErrors();
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
+        $this->assertSame(5.0, (float) $this->leave($id)->total_days);
 
-        // Bertumpuk: lampiran tidak boleh tertinggal di penyimpanan
-        $this->store($this->payload($employee, $sakit->id, '2030-05-08', '2030-05-09', [
-            'attachment' => UploadedFile::fake()->image('surat.jpg', 600, 600),
-        ]))->assertSessionHasErrors('start_date');
+        $this->insertHoliday($this->company, '2030-05-01', 'Libur Baru'); // berubah sejak pengajuan dibuat
+        DB::table('attendance_days')->insert(['company_id' => $this->company->id, 'employee_id' => $this->employee, 'work_date' => '2030-05-02', 'status' => 'tepat_waktu', 'late_minutes' => 0]);
 
-        $this->assertDatabaseCount('leave_requests', 1);
-        // $this->assertDatabaseCount('files', 0);
-        $this->assertDatabaseMissing('files', ['purpose' => 'leave_attachment']);
-        $this->assertSame([], Storage::disk('local')->allFiles());
+        $this->approve($id)->assertSessionHasErrors('leave_request');                                   // sudah ada kehadiran
+        $this->assertSame('menunggu', $this->leave($id)->status);
+
+        DB::table('attendance_days')->where('work_date', '2030-05-02')->update(['status' => 'alpa']);   // baris alpa boleh dikoreksi
+        $this->approve($id)->assertSessionHasNoErrors();
+
+        $this->assertSame(4.0, (float) $this->leave($id)->total_days);
+        $this->assertSame(['2030-04-29', '2030-04-30', '2030-05-02', '2030-05-03'], $this->leaveDays($this->employee));
+        $this->assertSame(1, DB::table('attendance_days')->where('work_date', '2030-05-02')->count());
     }
 
-    public function test_owner_can_approve_pending_request_and_days_are_recalculated(): void
+    public function test_approval_is_refused_when_the_employee_is_inactive_or_has_no_work_days_left(): void
     {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-04-29', '2030-05-03', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
-        $this->assertSame('5.0', $this->lastLeave()->total_days);
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
 
-        $this->makeHoliday($this->company, '2030-05-01', 'Libur Uji'); // berubah sejak pengajuan dibuat
+        DB::table('employees')->where('id', $this->employee)->update(['status' => 'nonaktif']);
+        $this->approve($id)->assertSessionHasErrors('leave_request');
+        $this->assertSame('menunggu', $this->leave($id)->status);
 
-        $this->decide($id, ['decision' => 'approve', 'note' => 'Silakan'])
-            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan izin disetujui.');
-
-        $leave = $this->lastLeave();
-        $this->assertSame('disetujui', $leave->status);
-        $this->assertSame('4.0', $leave->total_days);
-        $this->assertSame($this->owner->id, $leave->decided_by);
-        $this->assertSame('Silakan', $leave->decision_note);
-        $this->assertSame(['2030-04-29', '2030-04-30', '2030-05-02', '2030-05-03'], array_keys($this->attendanceByDate($employee)));
-
-        $log = DB::table('audit_logs')->where('entity_type', 'LeaveRequest')->where('entity_id', $id)->where('action', 'setujui')->first();
-        $this->assertNotNull($log);
-        $this->assertStringContainsString('total_days', $log->new_value);
-    }
-
-    public function test_owner_can_reject_with_a_reason(): void
-    {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
-
-        $this->decide($id, ['decision' => 'reject'])->assertSessionHasErrors('note');
-        $this->decide($id, ['decision' => 'tunda'])->assertSessionHasErrors('decision');
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
-
-        $this->decide($id, ['decision' => 'reject', 'note' => 'Jadwal padat'])
-            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan izin ditolak.');
-
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'ditolak', 'decided_by' => $this->owner->id, 'decision_note' => 'Jadwal padat']);
-        $this->assertSame([], $this->attendanceByDate($employee));
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'tolak', 'reason' => 'Jadwal padat']);
-    }
-
-    public function test_decided_or_cancelled_requests_cannot_be_decided_again(): void
-    {
-        $employee = $this->employeeId();
-        $approved = $this->insertLeave($this->company, $employee, $this->izin->id, '2030-05-06', '2030-05-06', 'disetujui', $this->owner->id);
-        $cancelled = $this->insertLeave($this->company, $employee, $this->izin->id, '2030-05-07', '2030-05-07', 'dibatalkan', $this->owner->id);
-
-        foreach ([$approved, $cancelled] as $id) {
-            $this->decide($id, ['decision' => 'approve'])->assertSessionHasErrors('leave_request');
-            $this->decide($id, ['decision' => 'reject', 'note' => 'X'])->assertSessionHasErrors('leave_request');
+        DB::table('employees')->where('id', $this->employee)->update(['status' => 'aktif']);
+        foreach (['2030-04-29', '2030-04-30', '2030-05-01', '2030-05-02', '2030-05-03'] as $date) {
+            $this->insertHoliday($this->company, $date, 'Libur '.$date);
         }
+        $this->approve($id)->assertSessionHasErrors('start_date');
+        $this->assertDatabaseCount('attendance_days', 0);
 
-        $this->assertDatabaseHas('leave_requests', ['id' => $approved, 'status' => 'disetujui']);
+        DB::table('employees')->where('id', $this->employee)->update(['status' => 'nonaktif']);
+        $this->reject($id)->assertSessionHasNoErrors();                                                  // menolak tetap boleh
+        $this->assertSame('ditolak', $this->leave($id)->status);
     }
 
-        public function test_owner_can_cancel_a_pending_request_with_a_reason(): void
+    public function test_approving_a_cuti_above_the_entitlement_is_allowed_with_a_warning(): void
     {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
+        DB::table('employees')->where('id', $this->employee)->update(['annual_leave_days' => 2]);
+        $this->store()->assertSessionHasNoErrors();
 
-        $this->cancel($id, [])->assertSessionHasErrors('reason');
-        $this->cancel($id, ['reason' => str_repeat('a', 501)])->assertSessionHasErrors('reason');
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
+        $this->approve((int) $this->leave()->id)->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn (string $m) => str_contains($m, 'Perhatian') && str_contains($m, 'Sisa cuti menjadi -3 hari'));
 
-        $this->cancel($id, ['reason' => '  Salah tanggal  '])
-            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan izin dibatalkan.');
-
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'dibatalkan']);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'batalkan', 'reason' => 'Salah tanggal']);
-        $this->assertSame([], $this->attendanceByDate($employee));
+        $this->assertSame('disetujui', $this->leave()->status);
+        $this->assertCount(5, $this->leaveDays($this->employee));
     }
 
-    public function test_rejected_and_cancelled_requests_cannot_be_cancelled(): void
+    public function test_rejection_needs_a_reason_and_leaves_attendance_untouched(): void
     {
-        $employee = $this->employeeId();
-        $rejected = $this->insertLeave($this->company, $employee, $this->izin->id, '2030-05-06', '2030-05-06', 'ditolak', $this->owner->id);
-        $cancelled = $this->insertLeave($this->company, $employee, $this->izin->id, '2030-05-07', '2030-05-07', 'dibatalkan', $this->owner->id);
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
 
-        foreach ([$rejected, $cancelled] as $id) {
-            $this->cancel($id, ['reason' => 'Coba batalkan'])->assertSessionHasErrors('leave_request');
-        }
+        $this->reject($id, [])->assertSessionHasErrors('decision_note');
+        $this->reject($id, ['decision_note' => str_repeat('a', 501)])->assertSessionHasErrors('decision_note');
+        $this->assertSame('menunggu', $this->leave($id)->status);
 
-        $this->assertDatabaseHas('leave_requests', ['id' => $rejected, 'status' => 'ditolak']);
-        $this->assertDatabaseHas('leave_requests', ['id' => $cancelled, 'status' => 'dibatalkan']);
+        $this->reject($id, ['decision_note' => 'Jadwal padat'])->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan ditolak.');
+
+        $row = $this->leave($id);
+        $this->assertSame('ditolak', $row->status);
+        $this->assertSame('Jadwal padat', $row->decision_note);
+        $this->assertSame($this->owner->id, $row->decided_by);
+        $this->assertSame(['submit', 'rejected'], $this->events($id));
+        $this->assertDatabaseCount('attendance_days', 0);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'tolak']);
     }
 
-    public function test_cancelling_approved_leave_clears_future_days_and_turns_past_days_absent(): void
+    public function test_cancelling_an_approved_request_clears_future_days_and_turns_past_days_absent(): void
     {
-        $employee = $this->employeeId();
-        $pastDates = ['2024-03-04', '2024-03-05', '2024-03-06', '2024-03-07', '2024-03-08'];
+        $this->store()->assertSessionHasNoErrors();
+        $future = (int) $this->leave()->id;
+        $this->approve($future)->assertSessionHasNoErrors();
 
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08'))->assertSessionHasNoErrors();
-        $past = (int) $this->lastLeave()->id;
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10'))->assertSessionHasNoErrors();
-        $future = (int) $this->lastLeave()->id;
+        $this->cancel($future, [])->assertSessionHasErrors('decision_note');
+        $this->cancel($future)->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('success', 'Pengajuan dibatalkan dan hari izin dihapus dari kehadiran.');
 
-        $this->assertSame(10, DB::table('attendance_days')->where('employee_id', $employee)->where('status', 'izin')->count());
-
-        // Masa depan: baris penanda dihapus
-        $this->cancel($future, ['reason' => 'Rencana berubah'])->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->assertSame(0, DB::table('attendance_days')->where('leave_request_id', $future)->count());
-        $this->assertSame(array_fill_keys($pastDates, 'izin'), $this->attendanceByDate($employee));
+        $row = $this->leave($future);
+        $this->assertSame('dibatalkan', $row->status);
+        $this->assertSame('Salah input', $row->decision_note);
+        $this->assertSame(['submit', 'approved', 'cancelled'], $this->events($future));
+        $this->assertDatabaseCount('attendance_days', 0);                       // semua hari belum tiba: dihapus
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $future, 'action' => 'batalkan']);
 
-        // Masa lalu: tidak ada absensi di sana, jadi kembali menjadi alpa dan tidak lagi merujuk pengajuan
-        $this->cancel($past, ['reason' => 'Salah catat'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->cancel($future)->assertSessionHasErrors('leave_request');       // sudah dibatalkan
+        $this->store(['start_date' => '2030-05-06', 'end_date' => '2030-05-06'])->assertSessionHasNoErrors();
+        $this->cancel((int) $this->leave()->id)->assertSessionHasErrors('leave_request'); // yang masih diajukan tidak bisa dibatalkan
 
-        $this->assertSame(array_fill_keys($pastDates, 'alpa'), $this->attendanceByDate($employee));
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->whereNull('leave_request_id')->count());
+        // Hari yang sudah lewat menjadi alpa
+        $this->store(['start_date' => '2026-01-05', 'end_date' => '2026-01-07'])->assertSessionHasNoErrors();
+        $past = (int) $this->leave()->id;
+        $this->approve($past)->assertSessionHasNoErrors();
+        $this->cancel($past)->assertSessionHasNoErrors();
 
-        // Rentang yang sama bisa dicatat ulang tanpa baris ganda
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08'))->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->count());
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->where('status', 'izin')->count());
+        $days = DB::table('attendance_days')->whereIn('work_date', ['2026-01-05', '2026-01-06', '2026-01-07'])->get();
+        $this->assertCount(3, $days);
+        $this->assertSame(['alpa'], $days->pluck('status')->unique()->all());
+        $this->assertSame([null], $days->pluck('leave_request_id')->unique()->all());
     }
 
-    public function test_approval_is_refused_when_attendance_appeared_after_submission(): void
+    public function test_pending_request_can_be_changed_with_history_and_audit(): void
     {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
+        $short = $this->makeLeaveType($this->company, 'Cuti Penting', 5);
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
 
-        $this->insertAttendanceDay($this->company, $employee, '2030-05-08', 'tepat_waktu');
+        $this->change($id)->assertRedirect()->assertSessionHasNoErrors();                // tanpa perubahan
+        $this->assertSame(['submit'], $this->events($id));
+        $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'ubah']);
 
-        $this->decide($id, ['decision' => 'approve'])->assertSessionHasErrors('leave_request');
+        $this->change($id, ['leave_type_id' => $short->id, 'start_date' => '2030-05-06', 'end_date' => '2030-05-08', 'reason' => 'Berubah rencana'])
+            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan berhasil diperbarui.');
 
-        // Semua dibatalkan: status tetap menunggu dan tidak ada penanda izin yang tertinggal
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu', 'decided_by' => null]);
-        $this->assertSame(['2030-05-08' => 'tepat_waktu'], $this->attendanceByDate($employee));
+        $row = $this->leave($id);
+        $this->assertSame($short->id, $row->leave_type_id);
+        $this->assertSame('Cuti Penting', $row->absence_label);
+        $this->assertSame('2030-05-06', substr((string) $row->start_date, 0, 10));
+        $this->assertSame(3.0, (float) $row->total_days);
+        $this->assertSame('Berubah rencana', $row->reason);
+        $this->assertSame(['submit', 'updated'], $this->events($id));
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $id, 'action' => 'ubah']);
 
-        // Menolak tetap bisa
-        $this->decide($id, ['decision' => 'reject', 'note' => 'Sudah hadir'])->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'ditolak']);
+        // Karyawan dan jenis pengajuan tidak bisa diganti lewat input
+        $other = $this->staff('K002');
+        $this->change($id, ['start_date' => '2030-05-06', 'end_date' => '2030-05-08', 'employee_id' => $other, 'kind' => 'izin', 'leave_type_id' => $short->id])->assertSessionHasNoErrors();
+        $row = $this->leave($id);
+        $this->assertSame($this->employee, $row->employee_id);
+        $this->assertSame('cuti', $row->kind);
+
+        // Validasi yang sama dengan pembuatan
+        $this->change($id, ['end_date' => '2030-04-01'])->assertSessionHasErrors('end_date');
+        $this->change($id, ['leave_type_id' => null])->assertSessionHasErrors('leave_type_id');
+        $this->change($id, ['start_date' => '2030-05-04', 'end_date' => '2030-05-05'])->assertSessionHasErrors('start_date');
     }
 
-    public function test_approval_is_refused_when_employee_became_inactive_but_rejection_is_allowed(): void
+    public function test_update_ignores_itself_for_overlap_but_not_other_requests_and_only_pending_can_change(): void
     {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-10', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
+        $this->store()->assertSessionHasNoErrors();
+        $first = (int) $this->leave()->id;
+        $this->store(['start_date' => '2030-05-06', 'end_date' => '2030-05-07'])->assertSessionHasNoErrors();
+        $second = (int) $this->leave()->id;
 
-        DB::table('employees')->where('id', $employee)->update(['status' => 'nonaktif']);
+        $this->change($first, ['end_date' => '2030-05-02'])->assertSessionHasNoErrors();                           // memendek: bertumpuk dengan dirinya sendiri bukan masalah
+        $this->change($first, ['end_date' => '2030-05-06'])->assertSessionHasErrors('start_date');                  // menabrak pengajuan lain
 
-        $this->decide($id, ['decision' => 'approve'])->assertSessionHasErrors('leave_request');
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
-        $this->assertSame([], $this->attendanceByDate($employee));
-
-        $this->decide($id, ['decision' => 'reject', 'note' => 'Karyawan sudah nonaktif'])->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'ditolak']);
+        $this->approve($second)->assertSessionHasNoErrors();
+        $this->change($second, ['reason' => 'Ubah setelah disetujui', 'start_date' => '2030-05-13', 'end_date' => '2030-05-14'])->assertSessionHasErrors('leave_request');
+        $this->assertNotSame('Ubah setelah disetujui', $this->leave($second)->reason);
     }
 
-    public function test_approval_is_refused_when_range_no_longer_has_work_days(): void
+    public function test_izin_label_and_attachment_can_be_replaced_and_removed(): void
     {
-        $employee = $this->employeeId();
-        $this->store($this->payload($employee, null, '2030-05-06', '2030-05-07', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
+        $this->store(['kind' => 'izin', 'leave_type_id' => null, 'absence_label' => 'Sakit', 'attachment' => $this->pdf()])->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
+        $old = DB::table('files')->first();
 
-        $this->makeHoliday($this->company, '2030-05-06', 'Libur Baru');
-        $this->makeHoliday($this->company, '2030-05-07', 'Libur Baru 2');
+        $this->change($id, ['leave_type_id' => null, 'absence_label' => 'Keperluan Keluarga', 'attachment' => UploadedFile::fake()->image('baru.jpg', 600, 600)])->assertSessionHasNoErrors();
 
-        $this->decide($id, ['decision' => 'approve'])->assertSessionHasErrors('leave_request');
+        $this->assertSame('Keperluan Keluarga', $this->leave($id)->absence_label);
+        $this->assertDatabaseMissing('files', ['id' => $old->id]);
+        Storage::disk('local')->assertMissing($old->storage_key);
+        $this->assertDatabaseCount('files', 1);
 
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
-        $this->assertSame([], $this->attendanceByDate($employee));
+        $this->change($id, ['leave_type_id' => null, 'absence_label' => 'Keperluan Keluarga', 'remove_attachment' => 1])->assertSessionHasNoErrors();
+        $this->assertNull($this->leave($id)->attachment_file_id);
+        $this->assertDatabaseCount('files', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+
+        $this->change($id, ['leave_type_id' => null, 'absence_label' => ''])->assertSessionHasErrors('absence_label');
     }
 
-    public function test_approval_corrects_absent_days_without_duplicating_rows(): void
+    public function test_only_pending_requests_can_be_deleted_and_the_attachment_goes_with_them(): void
     {
-        $employee = $this->employeeId();
-        $this->insertAttendanceDay($this->company, $employee, '2024-03-05', 'alpa');
+        $this->store(['attachment' => $this->pdf()])->assertSessionHasNoErrors();
+        $pending = $this->leave();
+        $key = DB::table('files')->where('id', $pending->attachment_file_id)->value('storage_key');
 
-        $this->store($this->payload($employee, null, '2024-03-04', '2024-03-08', ['approve_now' => false]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
-        $this->assertSame(['2024-03-05' => 'alpa'], $this->attendanceByDate($employee)); // menunggu: belum ada penanda
+        $this->actingAs($this->owner)->delete(route('leave-requests.destroy', $pending->id))->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan dihapus.');
 
-        $this->decide($id, ['decision' => 'approve'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('leave_requests', ['id' => $pending->id]);
+        $this->assertDatabaseCount('leave_request_events', 0);
+        $this->assertDatabaseCount('files', 0);
+        Storage::disk('local')->assertMissing($key);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveRequest', 'entity_id' => $pending->id, 'action' => 'hapus']);
 
-        $this->assertSame(5, DB::table('attendance_days')->where('employee_id', $employee)->count());
-        $this->assertSame(5, DB::table('attendance_days')->where('leave_request_id', $id)->count());
+        $this->store()->assertSessionHasNoErrors();
+        $approved = (int) $this->leave()->id;
+        $this->approve($approved)->assertSessionHasNoErrors();
+        $this->actingAs($this->owner)->delete(route('leave-requests.destroy', $approved))->assertSessionHasErrors('leave_request');
+        $this->assertDatabaseHas('leave_requests', ['id' => $approved]);
     }
 
-    public function test_shift_schedule_decides_which_days_count_as_leave_days(): void
+    public function test_show_returns_the_detail_and_the_approval_history(): void
     {
-        $employee = $this->employeeId();
-        $shift = $this->makeShiftHours($this->company, 'Pagi');
-        $this->assignSchedule($employee, $shift); // pindah dari Office ke Shift
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
 
-        // Sabtu dan Selasa masuk, Senin libur (Off), Jumat tanpa isian berarti belum dijadwalkan
-        $this->insertEmployeeShift($this->company, $employee, '2030-05-04', $shift->id, $this->owner->id);
-        $this->insertEmployeeShift($this->company, $employee, '2030-05-06', null, $this->owner->id);
-        $this->insertEmployeeShift($this->company, $employee, '2030-05-07', $shift->id, $this->owner->id);
+        $this->actingAs($this->owner)->getJson(route('leave-requests.show', $id))->assertOk()
+            ->assertJsonPath('leave.kind', 'cuti')
+            ->assertJsonPath('leave.kind_label', 'Cuti')
+            ->assertJsonPath('leave.status_label', 'Diajukan')
+            ->assertJsonPath('leave.employee.employee_code', 'K001')
+            ->assertJsonPath('leave.absence_label', 'Cuti Tahunan')
+            ->assertJsonCount(1, 'events')
+            ->assertJsonPath('events.0.action', 'submit')
+            ->assertJsonPath('events.0.action_label', 'Submit')
+            ->assertJsonPath('events.0.note', self::SUBMIT_NOTE)
+            ->assertJsonPath('events.0.by', $this->owner->email);
 
-        // Jumat, Sabtu, Minggu, Senin, Selasa
-        $this->store($this->payload($employee, null, '2030-05-03', '2030-05-07'))->assertSessionHasNoErrors();
+        $this->approve($id)->assertSessionHasNoErrors();
 
-        $this->assertSame('2.0', $this->lastLeave()->total_days);
-        $this->assertSame(['2030-05-04', '2030-05-07'], array_keys($this->attendanceByDate($employee)));
-        $this->assertSame($shift->id, (int) DB::table('attendance_days')->where('employee_id', $employee)->where('work_date', '2030-05-04')->value('schedule_id'));
+        $json = $this->actingAs($this->owner)->getJson(route('leave-requests.show', $id))->assertOk()
+            ->assertJsonPath('leave.status', 'disetujui')
+            ->assertJsonPath('leave.can_cancel', true)
+            ->assertJsonPath('leave.can_edit', false)
+            ->assertJsonCount(2, 'events')
+            ->assertJsonPath('events.1.action_label', 'Approved')
+            ->assertJsonPath('events.1.note', self::DIRECT_NOTE)
+            ->json();
+
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $json['events'][1]['at']);
     }
 
-    public function test_cancelled_leave_no_longer_counts_toward_the_quota(): void
+    public function test_index_has_tabs_counts_search_and_sortable_columns(): void
     {
-        $employee = $this->employeeId();
+        $k2 = $this->staff('K002');
+        $k3 = $this->staff('K003');
+        $a = $this->insertLeave($this->company, $k2, $this->type->id, '2030-05-06', '2030-05-08');
+        $b = $this->insertLeave($this->company, $this->employee, 0, '2030-05-13', '2030-05-14', 'menunggu', null, 'izin', 'Sakit');
+        $c = $this->insertLeave($this->company, $k3, $this->type->id, '2030-05-20', '2030-05-21', 'disetujui');
+        $d = $this->insertLeave($this->company, $this->employee, 0, '2030-06-03', '2030-06-03', 'ditolak', null, 'izin', 'Urusan');
+        $e = $this->insertLeave($this->company, $k2, $this->type->id, '2030-06-10', '2030-06-10', 'dibatalkan');
 
-        $this->store($this->payload($employee, null, '2030-06-03', '2030-06-07'))
-            ->assertSessionHas('success', fn (string $message) => str_contains($message, 'kelebihan 2 hari'));
-        $id = (int) $this->lastLeave()->id;
+        $other = $this->createCompany('PT B');
+        $otherOwner = $this->createOwner($other, 'owner@b.test');
+        $this->insertLeave($other, $this->insertEmployee($other, $otherOwner, 'K001', true), $this->makeLeaveType($other, 'Milik B', 5)->id, '2030-05-06', '2030-05-06', 'menunggu', $otherOwner->id);
 
-        $this->cancel($id, ['reason' => 'Batal'])->assertSessionHasNoErrors();
+        $props = fn (array $query = []) => $this->actingAs($this->owner)->get(route('leave-requests.index', $query))->viewData('page')['props'];
+        $ids = fn (array $query = []) => collect($props($query)['records']['data'])->pluck('id')->all();
 
-        // Tiga hari pada bulan yang sama tepat sebesar kuota: tanpa peringatan
-        $this->store($this->payload($employee, null, '2030-06-10', '2030-06-12'))
-            ->assertSessionHas('success', 'Izin berhasil dicatat dan disetujui.');
+        $this->assertSame([$b, $a], $ids());                                                         // bawaan: tab Diajukan, tanggal mulai terbaru
+        $this->assertSame([$c], $ids(['tab' => 'disetujui']));
+        $this->assertSame([$e, $d], $ids(['tab' => 'ditolak']));                                      // ditolak dan dibatalkan
+        $this->assertSame([$b, $a], $ids(['tab' => 'tidak-dikenal']));
+        $this->assertSame(['menunggu' => 2, 'disetujui' => 1, 'ditolak' => 2], $props()['counts']);
+
+        $this->assertSame([$b, $a], $ids(['sort' => 'employee', 'dir' => 'asc']));                    // K001 sebelum K002
+        $this->assertSame([$a, $b], $ids(['sort' => 'employee', 'dir' => 'desc']));
+        $this->assertSame([$a, $b], $ids(['sort' => 'kind', 'dir' => 'asc']));                        // cuti sebelum izin
+        $this->assertSame([$b, $a], $ids(['sort' => 'label', 'dir' => 'desc']));
+        $this->assertSame([$a, $b], $ids(['sort' => 'start_date', 'dir' => 'asc']));
+        $this->assertSame([$b, $a], $ids(['sort' => 'bukan-kolom', 'dir' => 'sideways']));            // nilai asing kembali ke bawaan
+
+        $this->assertSame([$b], $ids(['search' => 'sakit']));
+        $this->assertSame([$a], $ids(['search' => 'k002']));
+        $this->assertSame([$c], $ids(['tab' => 'disetujui', 'search' => 'Karyawan K003']));
+        $this->assertSame(['menunggu' => 1, 'disetujui' => 0, 'ditolak' => 0], $props(['search' => 'sakit'])['counts']);
+
+        $first = $props()['records']['data'][0];
+        $this->assertSame(['Izin', 'Diajukan', true, true, true, false], [$first['kind_label'], $first['status_label'], $first['can_decide'], $first['can_edit'], $first['can_delete'], $first['can_cancel']]);
+        $approved = $props(['tab' => 'disetujui'])['records']['data'][0];
+        $this->assertSame([false, false, false, true], [$approved['can_decide'], $approved['can_edit'], $approved['can_delete'], $approved['can_cancel']]);
+
+        $p = $props();
+        $this->assertSame(['start_date', 'desc', 10], [$p['filters']['sort'], $p['filters']['dir'], $p['filters']['per_page']]);
+        $this->assertSame(10, $props(['per_page' => 7])['filters']['per_page']);
+        $this->assertCount(3, $p['options']['employees']);
+        $this->assertEquals(
+            [['id' => $this->type->id, 'name' => 'Cuti Tahunan', 'days' => 12]],
+            collect($p['options']['leave_types'])->map(fn (array $row) => [
+                'id' => $row['id'], 'name' => $row['name'], 'days' => $row['days'],
+            ])->all(),
+        );
+        // $this->assertCount(3, $p['options']['employees']);
+        // $this->assertSame([['id' => $this->type->id, 'name' => 'Cuti Tahunan', 'days' => 12]], collect($p['options']['leave_types'])->map->only(['id', 'name', 'days'])->all());
     }
 
-    public function test_employee_role_and_guest_cannot_access(): void
+    public function test_attachment_is_served_only_to_the_owner_of_the_same_company(): void
     {
-        $employee = $this->employeeId();
-        $id = $this->insertLeave($this->company, $employee, $this->izin->id, '2030-05-06', '2030-05-06', 'menunggu', $this->owner->id);
+        $this->store(['attachment' => $this->pdf()])->assertSessionHasNoErrors();
+        $withPdf = (int) $this->leave()->id;
+        $this->store(['employee_id' => $this->staff('K002'), 'attachment' => UploadedFile::fake()->image('foto.png', 600, 600)])->assertSessionHasNoErrors();
+        $withImage = (int) $this->leave()->id;
+        $this->store(['employee_id' => $this->staff('K003')])->assertSessionHasNoErrors();
+        $none = (int) $this->leave()->id;
+
+        $pdf = $this->actingAs($this->owner)->get(route('leave-requests.attachment', $withPdf))->assertOk();
+        $this->assertSame('application/pdf', $pdf->headers->get('Content-Type'));
+        $this->assertStringContainsString('attachment', (string) $pdf->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', (string) $pdf->headers->get('Cache-Control'));
+
+        $image = $this->actingAs($this->owner)->get(route('leave-requests.attachment', $withImage))->assertOk();
+        $this->assertSame('image/jpeg', $image->headers->get('Content-Type'));
+        $this->assertStringContainsString('inline', (string) $image->headers->get('Content-Disposition'));
+
+        $this->actingAs($this->owner)->get(route('leave-requests.attachment', $none))->assertNotFound();
+
+        $other = $this->createCompany('PT B');
+        $this->actingAs($this->createOwner($other, 'owner@b.test'))->get(route('leave-requests.attachment', $withPdf))->assertNotFound();
+    }
+
+    public function test_employee_role_guest_and_other_company_cannot_use_the_endpoints(): void
+    {
+        $this->store()->assertSessionHasNoErrors();
+        $id = (int) $this->leave()->id;
         $user = $this->createUser($this->company, UserRole::EMPLOYEE, 'karyawan@a.test');
 
         $this->actingAs($user)->get(route('leave-requests.index'))->assertForbidden();
-        $this->actingAs($user)->post(route('leave-requests.store'), $this->payload($employee, null, '2030-05-13', '2030-05-14'))->assertForbidden();
-        $this->actingAs($user)->patch(route('leave-requests.decide', $id), ['decision' => 'approve'])->assertForbidden();
-        $this->actingAs($user)->patch(route('leave-requests.cancel', $id), ['reason' => 'X'])->assertForbidden();
+        $this->actingAs($user)->post(route('leave-requests.store'), $this->payload())->assertForbidden();
+        $this->actingAs($user)->getJson(route('leave-requests.show', $id))->assertForbidden();
+        $this->actingAs($user)->put(route('leave-requests.update', $id), $this->payload())->assertForbidden();
+        $this->actingAs($user)->post(route('leave-requests.approve', $id))->assertForbidden();
+        $this->actingAs($user)->post(route('leave-requests.reject', $id), ['decision_note' => 'x'])->assertForbidden();
+        $this->actingAs($user)->post(route('leave-requests.cancel', $id), ['decision_note' => 'x'])->assertForbidden();
+        $this->actingAs($user)->delete(route('leave-requests.destroy', $id))->assertForbidden();
         $this->actingAs($user)->get(route('leave-requests.attachment', $id))->assertForbidden();
-
-        $this->assertDatabaseCount('leave_requests', 1);
-        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
+        $this->assertSame('menunggu', $this->leave($id)->status);
 
         auth()->logout();
         $this->get(route('leave-requests.index'))->assertRedirect();
-    }
 
-    public function test_owner_cannot_touch_other_company_leave_request(): void
-    {
         $other = $this->createCompany('PT B');
         $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $foreignEmployee = $this->insertEmployee($other, $otherOwner, 'K001', active: true);
-        $foreignType = $this->makeLeaveType($other, 'Milik B');
-        $id = $this->insertLeave($other, $foreignEmployee, $foreignType->id, '2030-05-06', '2030-05-06', 'menunggu', $otherOwner->id);
-
-        $this->decide($id, ['decision' => 'approve'])->assertNotFound();
-        $this->cancel($id, ['reason' => 'Dibajak'])->assertNotFound();
-        $this->actingAs($this->owner)->get(route('leave-requests.attachment', $id))->assertNotFound();
-
+        $this->actingAs($otherOwner)->getJson(route('leave-requests.show', $id))->assertNotFound();
+        $this->actingAs($otherOwner)->put(route('leave-requests.update', $id), $this->payload())->assertNotFound();
+        $this->actingAs($otherOwner)->post(route('leave-requests.approve', $id))->assertNotFound();
+        $this->actingAs($otherOwner)->post(route('leave-requests.reject', $id), ['decision_note' => 'x'])->assertNotFound();
+        $this->actingAs($otherOwner)->post(route('leave-requests.cancel', $id), ['decision_note' => 'x'])->assertNotFound();
+        $this->actingAs($otherOwner)->delete(route('leave-requests.destroy', $id))->assertNotFound();
         $this->assertDatabaseHas('leave_requests', ['id' => $id, 'status' => 'menunggu']);
-        $this->assertSame([], $this->attendanceByDate($foreignEmployee));
-    }
-
-    public function test_pdf_attachment_is_served_as_download_only_to_owner_of_same_company(): void
-    {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
-        $pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
-
-        $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-08', [
-            'attachment' => UploadedFile::fake()->createWithContent('Surat Dokter.pdf', $pdf),
-        ]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
-
-        $response = $this->actingAs($this->owner)->get(route('leave-requests.attachment', $id))->assertOk();
-        $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
-        $this->assertStringContainsString('attachment', (string) $response->headers->get('Content-Disposition'));
-        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
-        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
-        $this->assertSame($pdf, $response->streamedContent());
-
-        $other = $this->createCompany('PT B');
-        $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $this->actingAs($otherOwner)->get(route('leave-requests.attachment', $id))->assertNotFound();
-
-        $user = $this->createUser($this->company, UserRole::EMPLOYEE, 'karyawan@a.test');
-        $this->actingAs($user)->get(route('leave-requests.attachment', $id))->assertForbidden();
-    }
-
-    public function test_image_attachment_is_shown_inline_and_missing_attachment_is_not_found(): void
-    {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
-
-        $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-06', [
-            'attachment' => UploadedFile::fake()->image('surat.jpg', 600, 600),
-        ]))->assertSessionHasNoErrors();
-        $withImage = (int) $this->lastLeave()->id;
-
-        $response = $this->actingAs($this->owner)->get(route('leave-requests.attachment', $withImage))->assertOk();
-        $this->assertSame('image/jpeg', $response->headers->get('Content-Type'));
-        $this->assertStringContainsString('inline', (string) $response->headers->get('Content-Disposition'));
-
-        $this->store($this->payload($employee, null, '2030-05-07', '2030-05-07'))->assertSessionHasNoErrors();
-        $without = (int) $this->lastLeave()->id;
-
-        $this->actingAs($this->owner)->get(route('leave-requests.attachment', $without))->assertNotFound();
-    }
-
-    public function test_index_lists_only_own_company_pending_first_with_filters_and_options(): void
-    {
-        $e1 = $this->employeeId('K001');
-        $e2 = $this->employeeId('K002');
-        $this->insertEmployee($this->company, $this->owner, 'K003', active: false);
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
-        $this->makeLeaveType($this->company, 'Nonaktif', 'cuti', null, active: false);
-        $e1User = (int) DB::table('employees')->where('id', $e1)->value('user_id');
-
-        $this->insertLeave($this->company, $e1, $this->izin->id, '2030-05-06', '2030-05-07', 'menunggu', $e1User);
-        $this->insertLeave($this->company, $e1, $this->izin->id, '2030-05-13', '2030-05-14', 'disetujui', $this->owner->id);
-        $this->insertLeave($this->company, $e2, $sakit->id, '2030-05-06', '2030-05-07', 'ditolak', $this->owner->id);
-        $this->insertLeave($this->company, $e2, $this->izin->id, '2030-05-06', '2030-05-07', 'dibatalkan', $this->owner->id);
-        $this->insertLeave($this->company, $e2, $sakit->id, '2030-06-03', '2030-06-03', 'disetujui', $this->owner->id);
-
-        $other = $this->createCompany('PT B');
-        $otherOwner = $this->createOwner($other, 'owner@b.test');
-        $this->insertLeave($other, $this->insertEmployee($other, $otherOwner, 'K001', active: true), $this->makeLeaveType($other, 'Milik B')->id, '2030-05-06', '2030-05-06', 'menunggu', $otherOwner->id);
-
-        $this->actingAs($this->owner)->get(route('leave-requests.index'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('leave-requests/index', false)
-                ->has('leaveRequests.data', 5) // milik perusahaan lain tidak ikut
-                ->where('leaveRequests.data.0.status', 'menunggu') // yang menunggu selalu paling atas
-                ->where('leaveRequests.data.0.status_label', 'Menunggu')
-                ->where('leaveRequests.data.0.can_decide', true)
-                ->where('leaveRequests.data.0.employee.employee_code', 'K001')
-                ->where('leaveRequests.data.0.leave_type.name', 'Izin')
-                ->where('leaveRequests.data.0.requested_by_self', true)
-                ->where('leaveRequests.data.1.start_date', '2030-06-03')
-                ->where('leaveRequests.data.1.requested_by_self', false)
-                ->where('leaveRequests.data.1.can_decide', false)
-                ->where('leaveRequests.data.1.can_cancel', true)
-                ->where('leaveRequests.data.0.attachment', null)
-                ->missing('leaveRequests.data.0.company_id')
-                ->missing('leaveRequests.data.0.employee.face_embedding')
-                ->has('employeeOptions', 2) // karyawan nonaktif tidak jadi pilihan
-                ->has('typeOptions', 2) // jenis nonaktif tidak jadi pilihan
-                ->where('pendingCount', 1)
-                ->where('defaults.max_span_days', 120)
-                ->where('defaults.max_attachment_mb', 2)
-                ->has('defaults.today'));
-
-        $count = fn (array $query) => count($this->actingAs($this->owner)->get(route('leave-requests.index', $query))->viewData('page')['props']['leaveRequests']['data']);
-
-        $this->assertSame(1, $count(['status' => 'menunggu']));
-        $this->assertSame(2, $count(['status' => 'disetujui']));
-        $this->assertSame(1, $count(['status' => 'ditolak']));
-        $this->assertSame(1, $count(['status' => 'dibatalkan']));
-        $this->assertSame(2, $count(['type' => $sakit->id]));
-        $this->assertSame(3, $count(['search' => 'K002']));
-        $this->assertSame(2, $count(['search' => 'Sakit']));
-        $this->assertSame(5, $count(['status' => 'tidak-dikenal'])); // nilai asing diabaikan
-    }
-
-    public function test_attachment_url_never_exposes_the_storage_key(): void
-    {
-        $employee = $this->employeeId();
-        $sakit = $this->makeLeaveType($this->company, 'Sakit', 'sakit', null);
-
-        $this->store($this->payload($employee, $sakit->id, '2030-05-06', '2030-05-06', [
-            'attachment' => UploadedFile::fake()->image('surat.jpg', 600, 600),
-        ]))->assertSessionHasNoErrors();
-        $id = (int) $this->lastLeave()->id;
-
-        $this->actingAs($this->owner)->get(route('leave-requests.index'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('leave-requests/index', false)
-                ->where('leaveRequests.data.0.attachment.url', route('leave-requests.attachment', $id))
-                ->where('leaveRequests.data.0.attachment.is_pdf', false)
-                ->missing('leaveRequests.data.0.attachment.storage_key'));
     }
 }

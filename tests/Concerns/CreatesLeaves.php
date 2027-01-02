@@ -4,73 +4,48 @@ namespace Tests\Concerns;
 
 use App\Models\Company;
 use App\Models\LeaveType;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 trait CreatesLeaves
 {
-    protected function makeLeaveType(
-        Company $company,
-        string $name = 'Izin',
-        string $category = 'izin',
-        ?float $quota = 3.0,
-        bool $requiresAttachment = false,
-        bool $active = true,
-        bool $paid = true,
-    ): LeaveType {
-        $type = new LeaveType();
-        $type->forceFill([
-            'company_id' => $company->id,
-            'name' => $name,
-            'category' => $category,
-            'counts_toward_quota' => $quota !== null,
-            'monthly_quota_days' => $quota,
-            'is_paid' => $paid,
-            'requires_attachment' => $requiresAttachment,
-            'is_active' => $active,
-        ])->save();
+    protected function makeLeaveType(Company $company, string $name = 'Cuti Tahunan', int $days = 12): LeaveType
+    {
+        $id = DB::table('leave_types')->insertGetId(['company_id' => $company->id, 'name' => $name, 'days' => $days]);
 
-        return $type;
+        return LeaveType::withoutGlobalScopes()->findOrFail($id);
     }
 
-    // Pengajuan langsung lewat basis data. Yang disetujui atau ditolak wajib punya pemutus dan waktunya (CHECK).
-    protected function insertLeave(Company $company, int $employeeId, int $typeId, string $from, string $to, string $status, int $requesterId): int
+    // Pengajuan langsung ke basis data (tanpa hari izin di kehadiran; pakai markLeaveDays untuk itu)
+    protected function insertLeave(Company $company, int $employeeId, int $typeId, string $from, string $to, string $status = 'menunggu', ?int $userId = null, string $kind = 'cuti', ?string $label = null): int
     {
+        $userId ??= (int) DB::table('users')->where('company_id', $company->id)->value('id');
         $decided = in_array($status, ['disetujui', 'ditolak'], true);
 
         return DB::table('leave_requests')->insertGetId([
             'company_id' => $company->id,
             'employee_id' => $employeeId,
-            'leave_type_id' => $typeId,
+            'kind' => $kind,
+            'leave_type_id' => $kind === 'cuti' ? $typeId : null,
+            'absence_label' => $label ?? ($kind === 'cuti' ? (string) DB::table('leave_types')->where('id', $typeId)->value('name') : 'Sakit'),
             'start_date' => $from,
             'end_date' => $to,
-            'total_days' => 1,
-            'reason' => 'Uji',
+            'total_days' => (int) CarbonImmutable::parse($from)->diffInDays(CarbonImmutable::parse($to)) + 1,
             'status' => $status,
-            'requested_by' => $requesterId,
-            'decided_by' => $decided ? $requesterId : null,
+            'requested_by' => $userId,
+            'decided_by' => $decided ? $userId : null,
             'decided_at' => $decided ? now() : null,
         ]);
     }
 
-    protected function insertAttendanceDay(Company $company, int $employeeId, string $date, string $status): int
+    /** @param  list<string>  $dates */
+    protected function markLeaveDays(Company $company, int $leaveId, int $employeeId, array $dates): void
     {
-        return DB::table('attendance_days')->insertGetId([
-            'company_id' => $company->id,
-            'employee_id' => $employeeId,
-            'work_date' => $date,
-            'status' => $status,
-            'late_minutes' => 0,
-        ]);
-    }
-
-    /** @return array<string, string> tanggal => status */
-    protected function attendanceByDate(int $employeeId): array
-    {
-        return DB::table('attendance_days')
-            ->where('employee_id', $employeeId)
-            ->orderBy('work_date')
-            ->get(['work_date', 'status'])
-            ->mapWithKeys(fn ($row) => [substr((string) $row->work_date, 0, 10) => $row->status])
-            ->all();
+        foreach ($dates as $date) {
+            DB::table('attendance_days')->insert([
+                'company_id' => $company->id, 'employee_id' => $employeeId, 'work_date' => $date,
+                'status' => 'izin', 'late_minutes' => 0, 'leave_request_id' => $leaveId,
+            ]);
+        }
     }
 }

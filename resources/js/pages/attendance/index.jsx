@@ -80,7 +80,7 @@ export default function AttendanceIndex({ rows, date, today, filters }) {
 
             <Card className="gap-0 overflow-hidden py-0">
                 <CardHeader className="flex flex-col gap-2 border-b py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-sm">
                         Tampilkan
                         <Select value={String(filters.per_page)} onValueChange={(value) => visit({ per_page: value })}>
                             <SelectTrigger className="h-8 w-[72px] text-xs" aria-label="Jumlah data per halaman">

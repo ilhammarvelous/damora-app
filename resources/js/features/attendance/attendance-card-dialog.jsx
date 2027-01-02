@@ -104,7 +104,8 @@ function Sheet({ data, days, label, print = false, className }) {
                 <tbody>
                     {days.map((day) => {
                         const attended = day.check_in !== null;
-                        const [text, tone] = STATUS_CELL[day.status] ?? [null, ''];
+                        const [baseText, tone] = STATUS_CELL[day.status] ?? [null, ''];
+                        const text = day.status === 'izin' && day.status_label ? day.status_label.toUpperCase() : baseText;
 
                         return (
                             <tr key={day.date} className={cn(rowHeight, day.is_weekend && 'bg-red-50/70')}>
@@ -120,7 +121,7 @@ function Sheet({ data, days, label, print = false, className }) {
                                     {attended ? day.late_minutes > 0 ? <span className="whitespace-nowrap rounded border border-red-400 bg-red-50 px-0.5 text-[9px] text-red-600">{day.late_minutes} MNT</span> : '✓' : ''}
                                 </td>
                                 <td className="border border-[#0b4a6e] px-0.5">
-                                    {text && <span className={cn('inline-block whitespace-nowrap rounded border px-1 text-[8.5px] font-bold leading-[13px]', tone)} title={day.holiday ?? undefined}>{text}</span>}
+                                    {text && <span className={cn('inline-block max-w-[76px] truncate whitespace-nowrap rounded border px-1 text-[8.5px] font-bold leading-[13px]', tone)} title={day.status_label ?? day.holiday ?? undefined}>{text}</span>}
                                 </td>
                             </tr>
                         );

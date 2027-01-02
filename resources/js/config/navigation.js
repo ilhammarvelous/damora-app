@@ -45,19 +45,12 @@ export const navigation = [
                     { title: 'Kehadiran Harian', href: '/kehadiran' },
                     { title: 'Jadwal Kerja', href: '/jadwal-kerja' },
                     { title: 'Jam Kerja', href: '/jam-kerja' },
+                    { title: 'Izin & Cuti', href: '/izin' },
                     { title: 'Lembur', href: '/lembur' },
                     { title: 'Persetujuan Jadwal', href: '/persetujuan-jadwal' },
                     { title: 'Hari Libur', href: '/hari-libur' },
                 ],
             },
-        ],
-    },
-    {
-        label: 'Perizinan',
-        ownerOnly: true,
-        items: [
-            { title: 'Pengajuan Izin', href: '/izin', icon: LeaveIcon },
-            { title: 'Jenis Izin', href: '/jenis-izin', icon: TagsIcon },
         ],
     },
     {

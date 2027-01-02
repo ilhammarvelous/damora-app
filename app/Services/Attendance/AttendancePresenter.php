@@ -6,6 +6,7 @@ use App\Models\AttendanceDay;
 use App\Models\AttendanceLog;
 use App\Models\WorkSchedule;
 use App\Models\OvertimeRecord;
+use App\Models\LeaveRequest;
 use App\Services\Schedule\ResolvedShift;
 use Carbon\CarbonImmutable;
 use App\Support\DeviceInfo;
@@ -110,6 +111,23 @@ final class AttendancePresenter
         return [
             CarbonImmutable::createFromFormat('!Y-m-d', $from, $timezone)->utc(),
             CarbonImmutable::createFromFormat('!Y-m-d', $to, $timezone)->addDay()->utc(),
+        ];
+    }
+
+    /** @return array<string, mixed>|null jenis absensi, periode, dan catatan pengajuan untuk hari izin atau cuti */
+    public static function leave(?LeaveRequest $leave): ?array
+    {
+        if ($leave === null) {
+            return null;
+        }
+
+        return [
+            'kind' => $leave->kind->value,
+            'kind_label' => $leave->kind->label(),
+            'absence_label' => $leave->absence_label,
+            'start_date' => $leave->start_date->toDateString(),
+            'end_date' => $leave->end_date->toDateString(),
+            'reason' => $leave->reason,
         ];
     }
 }

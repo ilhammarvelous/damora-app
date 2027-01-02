@@ -37,7 +37,8 @@ class AttendanceCardController extends Controller
         $employee->loadMissing(['position:id,name', 'department:id,name']);
 
         $resolved = $resolver->resolveRange(collect([$employee]), $from, $to)[$employee->id];
-        $days = AttendanceDay::query()->where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])->get()
+        $days = AttendanceDay::query()->where('employee_id', $employee->id)->whereBetween('work_date', [$from, $to])
+            ->with('leaveRequest:id,absence_label')->get()
             ->keyBy(fn ($d) => $d->work_date->toDateString());
 
         [$lower, $upper] = AttendancePresenter::bounds($from, $to, $timezone);
@@ -79,7 +80,7 @@ class AttendanceCardController extends Controller
                 'early_leave_minutes' => $attended ? (int) $day->early_leave_minutes : 0,
                 // hadir, pulang_cepat, izin, alpa, belum_presensi, libur; null di luar masa kerja
                 'status' => $status,
-                'status_label' => $status === null ? null : AttendancePresenter::LABELS[$status],
+                'status_label' => $status === null ? null : ($status === 'izin' ? ($day?->leaveRequest?->absence_label ?? AttendancePresenter::LABELS[$status]) : AttendancePresenter::LABELS[$status]),
                 'overtime' => $dayOvertime->isEmpty() ? null : [
                     'start_time' => $dayOvertime->first()->starts_at->toImmutable()->setTimezone($timezone)->format('H:i'),
                     'end_time' => $dayOvertime->last()->ends_at->toImmutable()->setTimezone($timezone)->format('H:i'),

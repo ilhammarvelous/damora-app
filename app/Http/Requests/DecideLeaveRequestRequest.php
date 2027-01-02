@@ -3,7 +3,6 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class DecideLeaveRequestRequest extends FormRequest
 {
@@ -12,23 +11,21 @@ class DecideLeaveRequestRequest extends FormRequest
         return $this->user()->can('update', $this->route('leaveRequest'));
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('decision_note'))) {
+            $this->merge(['decision_note' => trim($this->input('decision_note'))]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
     public function rules(): array
     {
-        return [
-            'decision' => ['required', Rule::in(['approve', 'reject'])],
-            'note' => ['nullable', 'string', 'max:500', 'required_if:decision,reject'],
-        ];
-    }
+        $needsNote = $this->routeIs('leave-requests.reject') || $this->routeIs('leave-requests.cancel');
 
-    /**
-     * @return array<string, string>
-     */
-    public function attributes(): array
-    {
-        return ['decision' => 'keputusan', 'note' => 'alasan penolakan'];
+        return ['decision_note' => [$needsNote ? 'required' : 'nullable', 'string', 'max:500']];
     }
 
     /**
@@ -37,10 +34,8 @@ class DecideLeaveRequestRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'required' => ':attribute wajib diisi.',
-            'in' => ':attribute tidak valid.',
-            'max' => ':attribute maksimal :max karakter.',
-            'note.required_if' => 'Alasan penolakan wajib diisi.',
+            'decision_note.required' => $this->routeIs('leave-requests.cancel') ? 'Alasan pembatalan wajib diisi.' : 'Alasan penolakan wajib diisi.',
+            'decision_note.max' => 'Catatan maksimal :max karakter.',
         ];
     }
 }

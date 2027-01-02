@@ -14,9 +14,6 @@ use App\Http\Controllers\HolidayController;
 use App\Http\Controllers\ScheduleBoardController;
 use App\Http\Controllers\ShiftSubmissionController;
 use App\Http\Controllers\WorkScheduleEmployeeController;
-use App\Http\Controllers\LeaveAttachmentController;
-use App\Http\Controllers\LeaveRequestController;
-use App\Http\Controllers\LeaveTypeController;
 use App\Http\Controllers\DeductionRuleController;
 use App\Http\Controllers\PayRateController;
 use App\Http\Controllers\LocationEmployeeController;
@@ -27,6 +24,10 @@ use App\Http\Controllers\PositionController;
 use App\Http\Controllers\PositionEmployeeController;
 use App\Http\Controllers\OvertimeAttachmentController;
 use App\Http\Controllers\OvertimeController;
+use App\Http\Controllers\LeaveAttachmentController;
+use App\Http\Controllers\LeaveBalanceController;
+use App\Http\Controllers\LeaveRequestController;
+use App\Http\Controllers\LeaveTypeController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -123,26 +124,29 @@ Route::middleware('auth')->group(function () {
     Route::post('lembur/{overtimeRecord}/tolak', [OvertimeController::class, 'reject'])->name('overtime.reject');
     Route::delete('lembur/{overtimeRecord}', [OvertimeController::class, 'destroy'])->name('overtime.destroy');
 
+    Route::get('izin', [LeaveRequestController::class, 'index'])->name('leave-requests.index');
+    Route::post('izin', [LeaveRequestController::class, 'store'])->name('leave-requests.store');
+    Route::get('izin/sisa-cuti', [LeaveBalanceController::class, 'index'])->name('leave-balance.index');
+    Route::put('izin/sisa-cuti/{employee}', [LeaveBalanceController::class, 'update'])->whereNumber('employee')->name('leave-balance.update');
+
+    Route::get('izin/pengaturan', [LeaveTypeController::class, 'index'])->name('leave-types.index');
+    Route::post('izin/pengaturan/jenis', [LeaveTypeController::class, 'store'])->name('leave-types.store');
+    Route::put('izin/pengaturan/jenis/{leaveType}', [LeaveTypeController::class, 'update'])->whereNumber('leaveType')->name('leave-types.update');
+    Route::delete('izin/pengaturan/jenis/{leaveType}', [LeaveTypeController::class, 'destroy'])->whereNumber('leaveType')->name('leave-types.destroy');
+    Route::put('izin/pengaturan/hak', [LeaveTypeController::class, 'settings'])->name('leave-settings.update');
+
+    Route::get('izin/{leaveRequest}', [LeaveRequestController::class, 'show'])->whereNumber('leaveRequest')->name('leave-requests.show');
+    Route::put('izin/{leaveRequest}', [LeaveRequestController::class, 'update'])->whereNumber('leaveRequest')->name('leave-requests.update');
+    Route::post('izin/{leaveRequest}/setujui', [LeaveRequestController::class, 'approve'])->whereNumber('leaveRequest')->name('leave-requests.approve');
+    Route::post('izin/{leaveRequest}/tolak', [LeaveRequestController::class, 'reject'])->whereNumber('leaveRequest')->name('leave-requests.reject');
+    Route::post('izin/{leaveRequest}/batalkan', [LeaveRequestController::class, 'cancel'])->whereNumber('leaveRequest')->name('leave-requests.cancel');
+    Route::delete('izin/{leaveRequest}', [LeaveRequestController::class, 'destroy'])->whereNumber('leaveRequest')->name('leave-requests.destroy');
+    Route::get('izin/{leaveRequest}/lampiran', LeaveAttachmentController::class)->whereNumber('leaveRequest')->name('leave-requests.attachment');
+
     Route::resource('hari-libur', HolidayController::class)
         ->parameters(['hari-libur' => 'holiday'])
         ->names('holidays')
         ->only(['index', 'store', 'update', 'destroy']);
-
-    Route::resource('jenis-izin', LeaveTypeController::class)
-        ->parameters(['jenis-izin' => 'leaveType'])
-        ->names('leave-types')
-        ->only(['index', 'store', 'update']);
-
-    Route::patch('jenis-izin/{leaveType}/status', [LeaveTypeController::class, 'updateStatus'])->name('leave-types.status');
-
-    Route::resource('izin', LeaveRequestController::class)
-        ->parameters(['izin' => 'leaveRequest'])
-        ->names('leave-requests')
-        ->only(['index', 'store']);
-
-    Route::patch('izin/{leaveRequest}/keputusan', [LeaveRequestController::class, 'decide'])->name('leave-requests.decide');
-    Route::patch('izin/{leaveRequest}/batalkan', [LeaveRequestController::class, 'cancel'])->name('leave-requests.cancel');
-    Route::get('izin/{leaveRequest}/lampiran', LeaveAttachmentController::class)->name('leave-requests.attachment');
 
     Route::resource('tarif-gaji', PayRateController::class)
         ->parameters(['tarif-gaji' => 'payRate'])

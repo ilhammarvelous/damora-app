@@ -2,16 +2,19 @@
 
 namespace App\Http\Requests;
 
-use App\Enums\LeaveCategory;
-use Closure;
+use App\Models\LeaveType;
+use App\Rules\UniqueNamePerCompany;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\Validator;
 
-abstract class LeaveTypeRequest extends FormRequest
+class LeaveTypeRequest extends FormRequest
 {
+    public function authorize(): bool
+    {
+        $type = $this->route('leaveType');
+
+        return $type !== null ? $this->user()->can('update', $type) : $this->user()->can('create', LeaveType::class);
+    }
+
     protected function prepareForValidation(): void
     {
         if (is_string($this->input('name'))) {
@@ -24,51 +27,13 @@ abstract class LeaveTypeRequest extends FormRequest
      */
     public function rules(): array
     {
-        $ignoreId = $this->route('leaveType')?->id;
-
         return [
             'name' => [
                 'required', 'string', 'max:60',
-                // Nama unik per perusahaan tanpa memandang huruf besar kecil
-                function (string $attribute, mixed $value, Closure $fail) use ($ignoreId) {
-                    $taken = DB::table('leave_types')
-                        ->where('company_id', $this->user()->company_id)
-                        ->whereRaw('lower(name) = ?', [Str::lower((string) $value)])
-                        ->when($ignoreId, fn ($query) => $query->where('id', '!=', $ignoreId))
-                        ->exists();
-
-                    if ($taken) {
-                        $fail('Nama jenis izin sudah dipakai di perusahaan Anda.');
-                    }
-                },
+                new UniqueNamePerCompany('leave_types', (int) $this->user()->company_id, 'Nama jenis cuti sudah dipakai di perusahaan Anda.', $this->route('leaveType')?->id),
             ],
-            'category' => ['required', Rule::enum(LeaveCategory::class)],
-            'counts_toward_quota' => ['required', 'boolean'],
-            'monthly_quota_days' => ['nullable', 'numeric', 'between:0,31', 'multiple_of:0.5'],
-            'is_paid' => ['required', 'boolean'],
-            'requires_attachment' => ['required', 'boolean'],
+            'days' => ['required', 'integer', 'between:1,365'],
         ];
-    }
-
-    public function after(): array
-    {
-        return [function (Validator $validator) {
-            if ($validator->errors()->hasAny(['counts_toward_quota', 'monthly_quota_days'])) {
-                return;
-            }
-
-            $counts = $this->boolean('counts_toward_quota');
-            $quota = $this->input('monthly_quota_days');
-            $hasQuota = $quota !== null && $quota !== '';
-
-            if ($counts && ! $hasQuota) {
-                $validator->errors()->add('monthly_quota_days', 'Kuota hari per bulan wajib diisi bila dihitung ke kuota.');
-            }
-
-            if (! $counts && $hasQuota) {
-                $validator->errors()->add('monthly_quota_days', 'Kuota hanya bisa diisi bila dihitung ke kuota bulanan.');
-            }
-        }];
     }
 
     /**
@@ -76,14 +41,7 @@ abstract class LeaveTypeRequest extends FormRequest
      */
     public function attributes(): array
     {
-        return [
-            'name' => 'nama jenis izin',
-            'category' => 'kategori',
-            'counts_toward_quota' => 'hitungan kuota',
-            'monthly_quota_days' => 'kuota hari per bulan',
-            'is_paid' => 'status berbayar',
-            'requires_attachment' => 'kewajiban lampiran',
-        ];
+        return ['name' => 'nama', 'days' => 'jumlah hari'];
     }
 
     /**
@@ -94,11 +52,8 @@ abstract class LeaveTypeRequest extends FormRequest
         return [
             'required' => ':attribute wajib diisi.',
             'max' => ':attribute maksimal :max karakter.',
-            'enum' => ':attribute tidak valid.',
-            'boolean' => ':attribute tidak valid.',
-            'numeric' => ':attribute harus berupa angka.',
+            'integer' => ':attribute harus berupa bilangan bulat.',
             'between' => ':attribute harus di antara :min dan :max.',
-            'multiple_of' => ':attribute harus kelipatan 0,5 hari.',
         ];
     }
 }

@@ -26,7 +26,7 @@ class LeaveAttachmentController extends Controller
         // PDF selalu diunduh (tidak dibuka di peramban); gambar boleh tampil langsung
         return $disk->response($file->storage_key, basename($file->storage_key), [
             'Content-Type' => $file->mime_type->value,
-            'Cache-Control' => 'private, no-store', // bisa memuat keterangan kesehatan
+            'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ], $isPdf ? 'attachment' : 'inline');
     }

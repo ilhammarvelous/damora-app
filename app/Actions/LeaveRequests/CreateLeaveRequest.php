@@ -2,22 +2,21 @@
 
 namespace App\Actions\LeaveRequests;
 
-use App\Enums\AccountStatus;
 use App\Enums\AuditAction;
 use App\Enums\FilePurpose;
+use App\Enums\LeaveEventAction;
+use App\Enums\LeaveKind;
 use App\Enums\LeaveRequestStatus;
-use App\Models\Employee;
 use App\Models\LeaveRequest;
-use App\Models\LeaveType;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\FileStorage;
 use App\Services\Leave\LeaveAttachmentPreparer;
 use App\Services\Leave\LeaveAttendanceMarker;
-use App\Services\Leave\LeaveDayCalculator;
-use App\Services\Leave\LeaveQuota;
+use App\Services\Leave\LeaveBalance;
+use App\Services\Leave\LeaveEvents;
+use App\Services\Leave\LeaveRequestRules;
 use Carbon\Carbon;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -28,58 +27,39 @@ final class CreateLeaveRequest
 {
     private const SQLSTATE_EXCLUSION_VIOLATION = '23P01';
 
-    // Lampiran disimpan minimal 12 bulan setelah hari terakhir izin
+    // Lampiran disimpan 12 bulan setelah hari terakhir
     public const RETENTION_MONTHS = 12;
+
+    public const SUBMIT_NOTE = 'Pengajuan Izin/Cuti dibuat';
 
     public function __construct(
         private readonly AuditLogger $audit,
-        private readonly LeaveDayCalculator $calculator,
+        private readonly LeaveRequestRules $rules,
         private readonly LeaveAttendanceMarker $marker,
-        private readonly LeaveQuota $quota,
+        private readonly LeaveBalance $balance,
+        private readonly LeaveEvents $events,
         private readonly LeaveAttachmentPreparer $attachments,
         private readonly FileStorage $files,
     ) {}
 
     /**
-     * Owner mencatat atas nama karyawan (boleh langsung disetujui), atau karyawan mengajukan untuk dirinya
-     * sendiri (selalu menunggu keputusan owner).
+     * Owner membuat pengajuan cuti atau izin atas nama karyawan. Status awal selalu Diajukan; hari izin
+     * baru tercatat di kehadiran setelah disetujui. Kelebihan hak atau kuota hanya menghasilkan peringatan.
      *
-     * @param  array<string, mixed>  $data  start_date, end_date, leave_type_id, reason
-     * @return array{leave: LeaveRequest, approved: bool, warning: string}
+     * @param  array<string, mixed>  $data  employee_id, leave_type_id (cuti) atau absence_label (izin), start_date, end_date, reason
+     * @return array{leave: LeaveRequest, warning: string}
      *
-     * @throws AuthorizationException
      * @throws ValidationException
      */
-    public function execute(User $actor, Employee $employee, array $data, ?UploadedFile $attachment, bool $approveNow): array
+    public function execute(User $actor, LeaveKind $kind, array $data, ?UploadedFile $attachment): array
     {
-        $this->authorizeActor($actor, $employee, $approveNow);
-
         $companyId = (int) $actor->company_id;
         $from = (string) $data['start_date'];
         $to = (string) $data['end_date'];
 
-        $type = LeaveType::query()->where('company_id', $companyId)->find((int) $data['leave_type_id']);
-
-        if ($type === null || ! $type->is_active) {
-            throw ValidationException::withMessages(['leave_type_id' => 'Jenis izin tidak ditemukan atau tidak aktif.']);
-        }
-
-        if ($employee->status !== AccountStatus::ACTIVE) {
-            throw ValidationException::withMessages(['employee_id' => 'Karyawan nonaktif tidak bisa mengajukan izin.']);
-        }
-
-        if ($type->requires_attachment && $attachment === null) {
-            throw ValidationException::withMessages(['attachment' => 'Lampiran wajib untuk jenis izin ini.']);
-        }
-
-        $days = $this->calculator->workDays($employee, $from, $to);
-
-        if ($days === []) {
-            throw ValidationException::withMessages([
-                'start_date' => 'Rentang tanggal tidak berisi hari kerja karyawan (hari libur, bukan hari kerja, atau jadwal belum ditetapkan).',
-            ]);
-        }
-
+        ['type' => $type, 'label' => $label] = $this->rules->typeAndLabel($companyId, $kind, $data);
+        $employee = $this->rules->activeEmployee($companyId, (int) $data['employee_id']);
+        $days = $this->rules->days($employee, $from, $to);
         $dates = array_column($days, 'date');
 
         // Pemeriksaan awal tanpa kunci, sebelum pekerjaan berat memproses lampiran
@@ -89,29 +69,11 @@ final class CreateLeaveRequest
         $storedKey = null;
 
         try {
-            $result = DB::transaction(function () use (&$storedKey, $actor, $employee, $type, $from, $to, $days, $dates, $data, $prepared, $approveNow, $companyId) {
+            return DB::transaction(function () use (&$storedKey, $actor, $companyId, $kind, $type, $label, $employee, $from, $to, $days, $dates, $data, $prepared) {
                 // Satu pengajuan pada satu waktu untuk karyawan yang sama
                 DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
 
-                $overlap = LeaveRequest::query()
-                    ->with('leaveType:id,name')
-                    ->where('company_id', $companyId)
-                    ->where('employee_id', $employee->id)
-                    ->whereIn('status', LeaveRequestStatus::activeValues())
-                    ->overlapping($from, $to)
-                    ->first();
-
-                if ($overlap !== null) {
-                    throw ValidationException::withMessages([
-                        'start_date' => sprintf(
-                            'Bertumpuk dengan pengajuan %s (%s sampai %s) yang masih menunggu atau disetujui. Batalkan pengajuan itu terlebih dahulu.',
-                            $overlap->leaveType?->name ?? 'izin',
-                            $overlap->start_date->format('d/m/Y'),
-                            $overlap->end_date->format('d/m/Y'),
-                        ),
-                    ]);
-                }
-
+                $this->rules->assertNoOverlap($companyId, (int) $employee->id, $from, $to);
                 $this->marker->assertFree((int) $employee->id, $dates, 'start_date');
 
                 $file = null;
@@ -128,44 +90,32 @@ final class CreateLeaveRequest
                 }
 
                 $leave = new LeaveRequest();
-                $leave->fill(['start_date' => $from, 'end_date' => $to, 'reason' => trim((string) $data['reason'])]);
+                $leave->fill(['reason' => filled($data['reason'] ?? null) ? trim((string) $data['reason']) : null]);
                 $leave->forceFill([
                     'company_id' => $companyId, // selalu dari pengguna yang login
                     'employee_id' => $employee->id,
-                    'leave_type_id' => $type->id,
+                    'kind' => $kind,
+                    'leave_type_id' => $type?->id,
+                    'absence_label' => $label,
+                    'start_date' => $from,
+                    'end_date' => $to,
                     'total_days' => count($days),
                     'attachment_file_id' => $file?->id,
-                    'status' => $approveNow ? LeaveRequestStatus::APPROVED : LeaveRequestStatus::PENDING,
+                    'status' => LeaveRequestStatus::PENDING,
                     'requested_by' => $actor->id,
-                    'decided_by' => $approveNow ? $actor->id : null,
-                    'decided_at' => $approveNow ? now() : null,
                 ])->save();
 
+                $this->events->record($leave, $actor, LeaveEventAction::SUBMIT, self::SUBMIT_NOTE);
                 $this->audit->record($actor, AuditAction::CREATE, $leave, new: $leave->auditSnapshot());
 
-                $warning = $this->quota->warningFor($type, (int) $employee->id, $dates, $leave->id);
-
-                if ($approveNow) {
-                    $this->marker->mark($leave, $days);
-
-                    $this->audit->record(
-                        $actor,
-                        AuditAction::APPROVE,
-                        $leave,
-                        ['status' => LeaveRequestStatus::PENDING->value],
-                        ['status' => LeaveRequestStatus::APPROVED->value],
-                        'Dicatat dan disetujui langsung oleh owner.',
-                    );
-                }
-
-                return ['leave' => $leave, 'approved' => $approveNow, 'warning' => $warning];
+                return ['leave' => $leave, 'warning' => $this->balance->warnings($companyId, (int) $employee->id, $kind, $type, $dates)];
             });
         } catch (QueryException $e) {
             $this->files->deleteQuietly($storedKey);
 
             // Pengaman terakhir bila dua permintaan lolos pemeriksaan bersamaan
             if ($e->getCode() === self::SQLSTATE_EXCLUSION_VIOLATION) {
-                throw ValidationException::withMessages(['start_date' => 'Rentang tanggal bertumpuk dengan pengajuan izin lain.']);
+                throw ValidationException::withMessages(['start_date' => 'Rentang tanggal bertumpuk dengan pengajuan lain milik karyawan ini.']);
             }
 
             throw $e;
@@ -174,27 +124,6 @@ final class CreateLeaveRequest
             $this->files->deleteQuietly($storedKey);
 
             throw $e;
-        }
-
-        return $result;
-    }
-
-    /**
-     * @throws AuthorizationException
-     */
-    private function authorizeActor(User $actor, Employee $employee, bool $approveNow): void
-    {
-        if ($actor->isOwner()) {
-            if ((int) $employee->company_id !== (int) $actor->company_id) {
-                throw new AuthorizationException('Karyawan bukan milik perusahaan Anda.');
-            }
-
-            return;
-        }
-
-        // Karyawan hanya boleh mengajukan untuk dirinya sendiri dan tidak boleh langsung menyetujui
-        if ($approveNow || (int) $employee->user_id !== (int) $actor->id) {
-            throw new AuthorizationException('Karyawan hanya bisa mengajukan izin untuk dirinya sendiri.');
         }
     }
 }

@@ -4,6 +4,7 @@ import { ACTION_TONES, ActionButton } from '@/features/attendance/action-button'
 import { PlatformTag } from '@/features/attendance/platform-tag';
 import { AttendanceStatusBadge } from '@/features/attendance/status-badge';
 import { EmployeeAvatar } from '@/features/employees/employee-avatar';
+import { LeaveStatus } from '@/features/attendance/leave-status';
 import { IdCardIcon, MapPinIcon, PencilIcon, PlusIcon, TrashIcon } from '@/lib/icons';
 
 const TIME_CELL = 'text-center align-top';
@@ -90,16 +91,20 @@ export function DailyTable({ rows, from = 1, emptyMessage, onCard, onAdd, onEdit
                                 <TimeCell log={row.check_out} />
                             </TableCell>
                             <TableCell className={TIME_CELL}>
-                                <div className="grid justify-items-center gap-0.5">
-                                    <AttendanceStatusBadge status={row.status} />
-                                    {row.late_minutes > 0 && <span className="text-[10px] text-orange-600">Terlambat {row.late_minutes} mnt</span>}
-                                    {row.early_leave_minutes > 0 && <span className="text-[10px] text-orange-600">Pulang cepat {row.early_leave_minutes} mnt</span>}
-                                    {row.overtime.map((item) => (
-                                        <span key={item.id} className="rounded bg-teal-600 px-1 text-[10px] text-white">
-                                            Lembur {item.start_time}-{item.end_time} ({item.duration_minutes} mnt)
-                                        </span>
-                                    ))}
-                                </div>
+                                {row.status === 'izin' && row.leave ? (
+                                    <LeaveStatus leave={row.leave} />
+                                ) : (
+                                    <div className="grid justify-items-center gap-0.5">
+                                        <AttendanceStatusBadge status={row.status} />
+                                        {row.late_minutes > 0 && <span className="text-[10px] text-orange-600">Terlambat {row.late_minutes} mnt</span>}
+                                        {row.early_leave_minutes > 0 && <span className="text-[10px] text-orange-600">Pulang cepat {row.early_leave_minutes} mnt</span>}
+                                        {row.overtime.map((item) => (
+                                            <span key={item.id} className="rounded bg-teal-600 px-1 text-[10px] text-white">
+                                                Lembur {item.start_time}-{item.end_time} ({item.duration_minutes} mnt)
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
                             </TableCell>
                             <TableCell className="align-top">
                                 <div className="flex justify-end gap-1">

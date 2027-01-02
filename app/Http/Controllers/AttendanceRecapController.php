@@ -65,7 +65,8 @@ class AttendanceRecapController extends Controller
 
         $page = $employees->getCollection();
         $resolved = $resolver->resolveRange($page, $start, $end);
-        $days = AttendanceDay::query()->whereIn('employee_id', $page->pluck('id')->all())->whereBetween('work_date', [$start, $end])->get()
+        $days = AttendanceDay::query()->whereIn('employee_id', $page->pluck('id')->all())->whereBetween('work_date', [$start, $end])
+            ->with('leaveRequest:id,absence_label')->get()
             ->keyBy(fn ($d) => $d->employee_id.'|'.$d->work_date->toDateString());
 
         $employees->through(function (Employee $employee) use ($resolved, $days, $today, $timezone) {
@@ -78,7 +79,7 @@ class AttendanceRecapController extends Controller
                 $cells[] = [
                     'date' => $date,
                     'key' => AttendancePresenter::recapKey($status, $day), // lengkap | tanpa_pulang | tidak_hadir | izin | belum | libur | null
-                    'status_label' => $status === null ? null : AttendancePresenter::LABELS[$status],
+                    'status_label' => $status === null ? null : ($status === 'izin' ? ($day?->leaveRequest?->absence_label ?? AttendancePresenter::LABELS[$status]) : AttendancePresenter::LABELS[$status]),
                     'in' => $day?->clock_in_at?->toImmutable()->setTimezone($timezone)->format('H:i'),
                     'out' => $day?->clock_out_at?->toImmutable()->setTimezone($timezone)->format('H:i'),
                 ];

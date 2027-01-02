@@ -13,17 +13,15 @@ class LeaveTypeResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $blocked = $this->deleteBlockedReason();
+
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'category' => $this->category->value,
-            'category_label' => $this->category->label(),
-            'counts_toward_quota' => $this->counts_toward_quota,
-            'monthly_quota_days' => $this->monthly_quota_days === null ? null : (float) $this->monthly_quota_days,
-            'is_paid' => $this->is_paid,
-            'requires_attachment' => $this->requires_attachment,
-            'is_active' => $this->is_active,
+            'days' => $this->days,
             'requests_count' => (int) ($this->leave_requests_count ?? 0),
+            'can_delete' => $blocked === null,
+            'delete_blocked_reason' => $blocked,
         ];
     }
 }

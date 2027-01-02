@@ -2,115 +2,104 @@
 
 namespace App\Actions\LeaveRequests;
 
-use App\Enums\AccountStatus;
 use App\Enums\AuditAction;
+use App\Enums\LeaveEventAction;
+use App\Enums\LeaveKind;
 use App\Enums\LeaveRequestStatus;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
-use App\Models\LeaveType;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Leave\LeaveAttendanceMarker;
-use App\Services\Leave\LeaveDayCalculator;
-use App\Services\Leave\LeaveQuota;
+use App\Services\Leave\LeaveBalance;
+use App\Services\Leave\LeaveEvents;
+use App\Services\Leave\LeaveRequestRules;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use InvalidArgumentException;
 
 final class DecideLeaveRequest
 {
-    public const APPROVE = 'approve';
-    public const REJECT = 'reject';
+    public const DIRECT_APPROVAL_NOTE = 'Persetujuan langsung oleh owner perusahaan';
 
     public function __construct(
         private readonly AuditLogger $audit,
-        private readonly LeaveDayCalculator $calculator,
+        private readonly LeaveRequestRules $rules,
         private readonly LeaveAttendanceMarker $marker,
-        private readonly LeaveQuota $quota,
+        private readonly LeaveBalance $balance,
+        private readonly LeaveEvents $events,
     ) {}
 
     /**
-     * Hari kerja dihitung ulang saat disetujui, karena roster atau hari libur bisa berubah sejak pengajuan dibuat.
-     *
-     * @return array{leave: LeaveRequest, warning: string}
+     * Menyetujui: hari kerja dihitung ulang (libur atau jadwal bisa berubah sejak pengajuan), lalu hari izin
+     * tercatat di kehadiran. Mengembalikan peringatan hak atau kuota (kosong bila tidak ada).
      *
      * @throws ValidationException
      */
-    public function execute(User $actor, LeaveRequest $leaveRequest, string $decision, ?string $note): array
+    public function approve(User $actor, LeaveRequest $leave, ?string $note): string
     {
-        if (! in_array($decision, [self::APPROVE, self::REJECT], true)) {
-            throw new InvalidArgumentException('Keputusan harus approve atau reject.');
-        }
+        return DB::transaction(function () use ($actor, $leave, $note) {
+            $locked = $this->lock($leave);
+            $employee = Employee::listing()->where('employees.id', $locked->employee_id)->firstOrFail();
 
-        $note = filled($note) ? trim((string) $note) : null;
+            DB::table('employees')->where('id', $employee->id)->lockForUpdate()->first();
 
-        return DB::transaction(function () use ($actor, $leaveRequest, $decision, $note) {
-            // Kunci baris agar dua keputusan bersamaan tidak saling menimpa
-            $leave = LeaveRequest::query()->whereKey($leaveRequest->id)->lockForUpdate()->firstOrFail();
-
-            if (! $leave->isPending()) {
-                throw ValidationException::withMessages(['leave_request' => 'Pengajuan ini sudah diputuskan atau dibatalkan.']);
+            if ($employee->status->value !== 'aktif') {
+                throw ValidationException::withMessages(['leave_request' => 'Karyawan sudah nonaktif. Tolak pengajuan ini bila tidak berlaku lagi.']);
             }
 
-            if ($decision === self::REJECT) {
-                $leave->forceFill([
-                    'status' => LeaveRequestStatus::REJECTED,
-                    'decided_by' => $actor->id,
-                    'decided_at' => now(),
-                    'decision_note' => $note,
-                ])->save();
+            $days = $this->rules->days($employee, $locked->start_date->toDateString(), $locked->end_date->toDateString());
+            $dates = array_column($days, 'date');
 
-                $this->audit->record(
-                    $actor,
-                    AuditAction::REJECT,
-                    $leave,
-                    ['status' => LeaveRequestStatus::PENDING->value],
-                    ['status' => LeaveRequestStatus::REJECTED->value],
-                    $note,
-                );
+            $this->marker->assertFree((int) $employee->id, $dates, 'leave_request');
 
-                return ['leave' => $leave, 'warning' => ''];
-            }
-
-            $employee = Employee::listing()
-                ->where('employees.company_id', $actor->company_id)
-                ->find($leave->employee_id);
-
-            if ($employee === null || $employee->status !== AccountStatus::ACTIVE) {
-                throw ValidationException::withMessages(['leave_request' => 'Karyawan sudah nonaktif sehingga pengajuan tidak bisa disetujui. Tolak atau batalkan pengajuan ini.']);
-            }
-
-            $days = $this->calculator->workDays($employee, $leave->start_date->toDateString(), $leave->end_date->toDateString());
-
-            if ($days === []) {
-                throw ValidationException::withMessages(['leave_request' => 'Rentang tanggal tidak lagi berisi hari kerja karyawan. Tolak atau batalkan pengajuan ini.']);
-            }
-
-            $type = LeaveType::query()->where('company_id', $actor->company_id)->find($leave->leave_type_id);
-            $warning = $type === null ? '' : $this->quota->warningFor($type, (int) $employee->id, array_column($days, 'date'), $leave->id);
-
-            $this->marker->mark($leave, $days); // gagal bila tanggalnya sudah punya catatan absensi
-
-            $oldTotal = (float) $leave->total_days;
-
-            $leave->forceFill([
+            $locked->forceFill([
                 'total_days' => count($days),
                 'status' => LeaveRequestStatus::APPROVED,
                 'decided_by' => $actor->id,
                 'decided_at' => now(),
-                'decision_note' => $note,
+                'decision_note' => $this->text($note),
             ])->save();
 
-            $this->audit->record(
-                $actor,
-                AuditAction::APPROVE,
-                $leave,
-                ['status' => LeaveRequestStatus::PENDING->value, 'total_days' => $oldTotal],
-                ['status' => LeaveRequestStatus::APPROVED->value, 'total_days' => (float) count($days)],
-                $note,
-            );
+            $this->marker->mark($locked, $days);
 
-            return ['leave' => $leave, 'warning' => $warning];
+            $this->events->record($locked, $actor, LeaveEventAction::APPROVED, $this->text($note) ?? self::DIRECT_APPROVAL_NOTE);
+            $this->audit->record($actor, AuditAction::APPROVE, $locked, ['status' => LeaveRequestStatus::PENDING->value], ['status' => LeaveRequestStatus::APPROVED->value], $this->text($note));
+
+            return $this->balance->warnings((int) $locked->company_id, (int) $employee->id, $locked->kind, $locked->leaveType, $dates, $locked->id);
         });
+    }
+
+    /** @throws ValidationException */
+    public function reject(User $actor, LeaveRequest $leave, string $note): void
+    {
+        DB::transaction(function () use ($actor, $leave, $note) {
+            $locked = $this->lock($leave);
+
+            $locked->forceFill([
+                'status' => LeaveRequestStatus::REJECTED,
+                'decided_by' => $actor->id,
+                'decided_at' => now(),
+                'decision_note' => $this->text($note),
+            ])->save();
+
+            $this->events->record($locked, $actor, LeaveEventAction::REJECTED, $this->text($note));
+            $this->audit->record($actor, AuditAction::REJECT, $locked, ['status' => LeaveRequestStatus::PENDING->value], ['status' => LeaveRequestStatus::REJECTED->value], $this->text($note));
+        });
+    }
+
+    private function lock(LeaveRequest $leave): LeaveRequest
+    {
+        $locked = LeaveRequest::query()->whereKey($leave->id)->lockForUpdate()->firstOrFail();
+
+        if (! $locked->isPending()) {
+            throw ValidationException::withMessages(['leave_request' => 'Pengajuan ini sudah diputuskan.']);
+        }
+
+        return $locked;
+    }
+
+    private function text(?string $note): ?string
+    {
+        return filled($note) ? trim((string) $note) : null;
     }
 }

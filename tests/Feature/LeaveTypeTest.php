@@ -3,9 +3,10 @@
 namespace Tests\Feature;
 
 use App\Enums\UserRole;
+use App\Models\Company;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Concerns\CreatesLeaves;
 use Tests\Concerns\CreatesTenants;
 use Tests\TestCase;
@@ -16,180 +17,188 @@ class LeaveTypeTest extends TestCase
     use CreatesTenants;
     use RefreshDatabase;
 
+    private Company $company;
+    private User $owner;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->company = $this->createCompany('PT A');
+        $this->owner = $this->createOwner($this->company);
+    }
+
     /** @return array<string, mixed> */
     private function payload(array $override = []): array
     {
-        return array_merge([
-            'name' => 'Izin Khusus',
-            'category' => 'izin',
-            'counts_toward_quota' => true,
-            'monthly_quota_days' => 3,
-            'is_paid' => true,
-            'requires_attachment' => false,
-        ], $override);
+        return array_merge(['name' => 'Cuti Melahirkan', 'days' => 30], $override);
     }
 
-    public function test_owner_can_create_leave_type_with_audit(): void
+    private function store(array $override = [])
     {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-
-        $this->actingAs($owner)->post(route('leave-types.store'), $this->payload(['name' => '  Izin   Khusus ']))
-            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Jenis izin berhasil ditambahkan.');
-
-        $this->assertDatabaseHas('leave_types', [
-            'company_id' => $company->id, 'name' => 'Izin Khusus', 'category' => 'izin',
-            'counts_toward_quota' => true, 'monthly_quota_days' => '3.0', 'is_active' => true,
-        ]);
-        $id = DB::table('leave_types')->value('id');
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $id, 'action' => 'buat', 'actor_user_id' => $owner->id]);
+        return $this->actingAs($this->owner)->post(route('leave-types.store'), $this->payload($override));
     }
 
-    public function test_type_without_quota_and_company_id_from_input(): void
+    private function update(int $id, array $override = [])
     {
-        $company = $this->createCompany('PT A');
+        return $this->actingAs($this->owner)->put(route('leave-types.update', $id), $this->payload($override));
+    }
+
+    /** @return array<string, mixed> */
+    private function props(array $query = []): array
+    {
+        return $this->actingAs($this->owner)->get(route('leave-types.index', $query))->viewData('page')['props'];
+    }
+
+    public function test_owner_creates_a_type_with_audit_and_normalized_name(): void
+    {
+        $this->store(['name' => '  Cuti   Melahirkan '])->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Jenis cuti berhasil ditambahkan.');
+
+        $row = DB::table('leave_types')->first();
+        $this->assertSame('Cuti Melahirkan', $row->name);
+        $this->assertSame(30, (int) $row->days);
+        $this->assertSame($this->company->id, $row->company_id);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $row->id, 'action' => 'buat', 'actor_user_id' => $this->owner->id]);
+
         $other = $this->createCompany('PT B');
-        $owner = $this->createOwner($company);
-
-        $this->actingAs($owner)->post(route('leave-types.store'), $this->payload([
-            'name' => 'Sakit', 'category' => 'sakit', 'counts_toward_quota' => false, 'monthly_quota_days' => null,
-            'requires_attachment' => true, 'company_id' => $other->id, 'is_active' => false,
-        ]))->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->assertDatabaseHas('leave_types', [
-            'company_id' => $company->id, 'name' => 'Sakit', 'counts_toward_quota' => false,
-            'monthly_quota_days' => null, 'requires_attachment' => true, 'is_active' => true,
-        ]);
-        $this->assertDatabaseMissing('leave_types', ['company_id' => $other->id]);
+        $this->store(['name' => 'Cuti Lahir', 'company_id' => $other->id])->assertSessionHasNoErrors();
+        $this->assertSame($this->company->id, DB::table('leave_types')->where('name', 'Cuti Lahir')->value('company_id'));
     }
 
     public function test_invalid_input_is_rejected(): void
     {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-        $this->makeLeaveType($company, 'Izin', 'izin', 3.0);
-        $post = fn (array $override) => $this->actingAs($owner)->post(route('leave-types.store'), $this->payload($override));
+        $this->store(['name' => ''])->assertSessionHasErrors('name');
+        $this->store(['name' => str_repeat('a', 61)])->assertSessionHasErrors('name');
+        $this->store(['days' => null])->assertSessionHasErrors('days');
+        $this->store(['days' => 0])->assertSessionHasErrors('days');
+        $this->store(['days' => 366])->assertSessionHasErrors('days');
+        $this->store(['days' => 'abc'])->assertSessionHasErrors('days');
+        $this->store(['days' => 1.5])->assertSessionHasErrors('days');
 
-        $post(['name' => ''])->assertSessionHasErrors('name');
-        $post(['name' => str_repeat('a', 61)])->assertSessionHasErrors('name');
-        $post(['name' => 'izin'])->assertSessionHasErrors('name'); // nama kembar tanpa memandang huruf besar kecil
-        $post(['category' => 'libur'])->assertSessionHasErrors('category');
-        $post(['counts_toward_quota' => true, 'monthly_quota_days' => null])->assertSessionHasErrors('monthly_quota_days');
-        $post(['counts_toward_quota' => false, 'monthly_quota_days' => 2])->assertSessionHasErrors('monthly_quota_days');
-        $post(['monthly_quota_days' => 31.5])->assertSessionHasErrors('monthly_quota_days');
-        $post(['monthly_quota_days' => -1])->assertSessionHasErrors('monthly_quota_days');
-        $post(['monthly_quota_days' => 2.3])->assertSessionHasErrors('monthly_quota_days');
-        $post(['is_paid' => null])->assertSessionHasErrors('is_paid');
-
-        $this->assertDatabaseCount('leave_types', 1);
+        $this->assertDatabaseCount('leave_types', 0);
     }
 
-    public function test_name_is_unique_per_company_only(): void
+    public function test_name_is_unique_per_company_ignoring_case(): void
     {
-        $companyA = $this->createCompany('PT A');
-        $companyB = $this->createCompany('PT B');
-        $ownerB = $this->createOwner($companyB, 'owner@b.test');
-        $this->makeLeaveType($companyA, 'Izin', 'izin', 3.0);
+        $this->store()->assertSessionHasNoErrors();
+        $this->store(['name' => 'CUTI melahirkan'])->assertSessionHasErrors('name');
+        $this->assertDatabaseCount('leave_types', 1);
 
-        $this->actingAs($ownerB)->post(route('leave-types.store'), $this->payload(['name' => 'Izin']))->assertSessionHasNoErrors();
-
+        $other = $this->createCompany('PT B');
+        $this->actingAs($this->createOwner($other, 'owner@b.test'))->post(route('leave-types.store'), $this->payload())->assertSessionHasNoErrors();
         $this->assertDatabaseCount('leave_types', 2);
+
+        $id = (int) DB::table('leave_types')->where('company_id', $this->company->id)->value('id');
+        $this->update($id, ['name' => 'Cuti Melahirkan', 'days' => 40])->assertSessionHasNoErrors(); // nama sendiri tidak dianggap duplikat
     }
 
-    public function test_owner_can_update_and_unchanged_update_is_not_audited(): void
+    public function test_update_changes_data_with_audit_and_keeps_request_history(): void
     {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-        $type = $this->makeLeaveType($company, 'Izin', 'izin', 3.0);
-        $this->makeLeaveType($company, 'Sakit', 'sakit', null);
+        $type = $this->makeLeaveType($this->company, 'Cuti Lama', 5);
+        $employee = $this->insertEmployee($this->company, $this->owner, 'K001', true);
+        $leave = $this->insertLeave($this->company, $employee, $type->id, '2030-04-29', '2030-04-30');
 
-        $same = $this->payload(['name' => 'Izin', 'monthly_quota_days' => 3]);
-        $this->actingAs($owner)->put(route('leave-types.update', $type), $same)->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertDatabaseMissing('audit_logs', ['entity_id' => $type->id, 'entity_type' => 'LeaveType', 'action' => 'ubah']);
+        $this->update($type->id, ['name' => 'Cuti Baru', 'days' => 8])->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Jenis cuti berhasil diperbarui.');
 
-        $this->actingAs($owner)->put(route('leave-types.update', $type), $this->payload(['name' => 'Sakit']))->assertSessionHasErrors('name');
+        $this->assertSame('Cuti Baru', DB::table('leave_types')->where('id', $type->id)->value('name'));
+        $this->assertSame('Cuti Lama', DB::table('leave_requests')->where('id', $leave)->value('absence_label')); // riwayat tidak berubah
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $type->id, 'action' => 'ubah']);
 
-        $this->actingAs($owner)->put(route('leave-types.update', $type), $this->payload([
-            'name' => 'Izin Pribadi', 'monthly_quota_days' => 4.5, 'requires_attachment' => true,
-        ]))->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->assertDatabaseHas('leave_types', ['id' => $type->id, 'name' => 'Izin Pribadi', 'monthly_quota_days' => '4.5', 'requires_attachment' => true]);
-        $log = DB::table('audit_logs')->where('entity_type', 'LeaveType')->where('entity_id', $type->id)->where('action', 'ubah')->first();
-        $this->assertNotNull($log);
-        $this->assertStringContainsString('Izin Pribadi', $log->new_value);
-
-        // Tidak lagi dihitung ke kuota
-        $this->actingAs($owner)->put(route('leave-types.update', $type), $this->payload([
-            'name' => 'Izin Pribadi', 'counts_toward_quota' => false, 'monthly_quota_days' => null,
-        ]))->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('leave_types', ['id' => $type->id, 'counts_toward_quota' => false, 'monthly_quota_days' => null]);
+        $audits = DB::table('audit_logs')->where('action', 'ubah')->count();
+        $this->update($type->id, ['name' => 'Cuti Baru', 'days' => 8])->assertSessionHasNoErrors();
+        $this->assertSame($audits, DB::table('audit_logs')->where('action', 'ubah')->count()); // tanpa perubahan tidak diaudit
     }
 
-    public function test_owner_can_deactivate_and_reactivate_with_audit(): void
+    public function test_unused_type_can_be_deleted_but_a_used_one_cannot(): void
     {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-        $type = $this->makeLeaveType($company);
+        $free = $this->makeLeaveType($this->company, 'Cuti Kosong', 3);
+        $used = $this->makeLeaveType($this->company, 'Cuti Terpakai', 3);
+        $employee = $this->insertEmployee($this->company, $this->owner, 'K001', true);
+        $this->insertLeave($this->company, $employee, $used->id, '2030-04-29', '2030-04-30', 'ditolak');
 
-        $this->actingAs($owner)->patch(route('leave-types.status', $type), ['is_active' => false])->assertRedirect();
-        $this->assertDatabaseHas('leave_types', ['id' => $type->id, 'is_active' => false]);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $type->id, 'action' => 'nonaktifkan']);
+        $this->actingAs($this->owner)->delete(route('leave-types.destroy', $free->id))->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Jenis cuti berhasil dihapus.');
+        $this->assertDatabaseMissing('leave_types', ['id' => $free->id]);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $free->id, 'action' => 'hapus']);
 
-        $this->actingAs($owner)->patch(route('leave-types.status', $type), ['is_active' => true])->assertRedirect();
-        $this->assertDatabaseHas('leave_types', ['id' => $type->id, 'is_active' => true]);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'LeaveType', 'entity_id' => $type->id, 'action' => 'aktifkan']);
+        $this->actingAs($this->owner)->delete(route('leave-types.destroy', $used->id))->assertSessionHasErrors('leave_type');
+        $this->assertDatabaseHas('leave_types', ['id' => $used->id]);
     }
 
-    public function test_employee_role_and_guest_cannot_access(): void
+    public function test_owner_updates_the_company_leave_settings(): void
     {
-        $company = $this->createCompany('PT A');
-        $employee = $this->createUser($company, UserRole::EMPLOYEE, 'karyawan@a.test');
-        $type = $this->makeLeaveType($company);
+        $this->actingAs($this->owner)->put(route('leave-settings.update'), ['annual_leave_days' => 14, 'monthly_izin_quota_days' => 2.5])
+            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengaturan izin dan cuti berhasil disimpan.');
 
-        $this->actingAs($employee)->get(route('leave-types.index'))->assertForbidden();
-        $this->actingAs($employee)->post(route('leave-types.store'), $this->payload())->assertForbidden();
-        $this->actingAs($employee)->put(route('leave-types.update', $type), $this->payload())->assertForbidden();
-        $this->actingAs($employee)->patch(route('leave-types.status', $type), ['is_active' => false])->assertForbidden();
-        $this->assertDatabaseCount('leave_types', 1);
+        $row = DB::table('companies')->where('id', $this->company->id)->first();
+        $this->assertSame(14, (int) $row->annual_leave_days);
+        $this->assertSame(2.5, (float) $row->monthly_izin_quota_days);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'Company', 'entity_id' => $this->company->id, 'action' => 'ubah']);
+
+        $this->actingAs($this->owner)->put(route('leave-settings.update'), ['annual_leave_days' => 14, 'monthly_izin_quota_days' => ''])->assertSessionHasNoErrors();
+        $this->assertNull(DB::table('companies')->where('id', $this->company->id)->value('monthly_izin_quota_days')); // kosong = tanpa batas
+
+        $audits = DB::table('audit_logs')->where('entity_type', 'Company')->count();
+        $this->actingAs($this->owner)->put(route('leave-settings.update'), ['annual_leave_days' => 14, 'monthly_izin_quota_days' => null])->assertSessionHasNoErrors();
+        $this->assertSame($audits, DB::table('audit_logs')->where('entity_type', 'Company')->count());
+
+        foreach ([['annual_leave_days' => null], ['annual_leave_days' => -1], ['annual_leave_days' => 366], ['annual_leave_days' => 'abc'], ['annual_leave_days' => 12, 'monthly_izin_quota_days' => 32], ['annual_leave_days' => 12, 'monthly_izin_quota_days' => 1.25]] as $input) {
+            $this->actingAs($this->owner)->put(route('leave-settings.update'), $input)->assertSessionHasErrors();
+        }
+
+        $this->assertSame(14, (int) DB::table('companies')->where('id', $this->company->id)->value('annual_leave_days'));
+    }
+
+    public function test_index_lists_own_types_with_search_sort_and_delete_state(): void
+    {
+        $a = $this->makeLeaveType($this->company, 'Cuti Alpha', 30);
+        $b = $this->makeLeaveType($this->company, 'Cuti Bravo', 5);
+        $employee = $this->insertEmployee($this->company, $this->owner, 'K001', true);
+        $this->insertLeave($this->company, $employee, $b->id, '2030-04-29', '2030-04-30');
+
+        $other = $this->createCompany('PT B');
+        $this->makeLeaveType($other, 'Milik B', 9);
+
+        $names = fn (array $query) => collect($this->props($query)['types']['data'])->pluck('name')->all();
+
+        $this->assertSame(['Cuti Alpha', 'Cuti Bravo'], $names([]));
+        $this->assertSame(['Cuti Bravo', 'Cuti Alpha'], $names(['sort' => 'name', 'dir' => 'desc']));
+        $this->assertSame(['Cuti Bravo', 'Cuti Alpha'], $names(['sort' => 'days', 'dir' => 'asc']));
+        $this->assertSame(['Cuti Alpha', 'Cuti Bravo'], $names(['sort' => 'days', 'dir' => 'desc']));
+        $this->assertSame(['Cuti Alpha', 'Cuti Bravo'], $names(['sort' => 'bukan-kolom', 'dir' => 'sideways'])); // nilai asing kembali ke bawaan
+        $this->assertSame(['Cuti Bravo'], $names(['search' => 'brav']));
+
+        $props = $this->props();
+        $rows = collect($props['types']['data'])->keyBy('name');
+        $this->assertTrue($rows['Cuti Alpha']['can_delete']);
+        $this->assertFalse($rows['Cuti Bravo']['can_delete']);
+        $this->assertSame(1, $rows['Cuti Bravo']['requests_count']);
+        $this->assertStringContainsString('sudah dipakai 1 pengajuan', $rows['Cuti Bravo']['delete_blocked_reason']);
+        $this->assertSame(12, $props['settings']['annual_leave_days']);
+        $this->assertSame(3.0, $props['settings']['monthly_izin_quota_days']);
+        $this->assertSame(['sort' => 'name', 'dir' => 'asc', 'per_page' => 10], collect($props['filters'])->only(['sort', 'dir', 'per_page'])->all());
+        $this->assertSame($a->id, $props['types']['data'][0]['id']);
+    }
+
+    public function test_employee_role_guest_and_other_company_cannot_use_the_endpoints(): void
+    {
+        $type = $this->makeLeaveType($this->company);
+        $user = $this->createUser($this->company, UserRole::EMPLOYEE, 'karyawan@a.test');
+
+        $this->actingAs($user)->get(route('leave-types.index'))->assertForbidden();
+        $this->actingAs($user)->post(route('leave-types.store'), $this->payload())->assertForbidden();
+        $this->actingAs($user)->put(route('leave-types.update', $type->id), $this->payload())->assertForbidden();
+        $this->actingAs($user)->delete(route('leave-types.destroy', $type->id))->assertForbidden();
+        $this->actingAs($user)->put(route('leave-settings.update'), ['annual_leave_days' => 20])->assertForbidden();
 
         auth()->logout();
         $this->get(route('leave-types.index'))->assertRedirect();
-    }
 
-    public function test_owner_cannot_touch_other_company_type(): void
-    {
-        $companyA = $this->createCompany('PT A');
-        $companyB = $this->createCompany('PT B');
-        $ownerB = $this->createOwner($companyB, 'owner@b.test');
-        $typeA = $this->makeLeaveType($companyA, 'Milik A');
+        $other = $this->createCompany('PT B');
+        $otherOwner = $this->createOwner($other, 'owner@b.test');
+        $this->actingAs($otherOwner)->put(route('leave-types.update', $type->id), $this->payload())->assertNotFound();
+        $this->actingAs($otherOwner)->delete(route('leave-types.destroy', $type->id))->assertNotFound();
 
-        $this->actingAs($ownerB)->put(route('leave-types.update', $typeA), $this->payload(['name' => 'Dibajak']))->assertNotFound();
-        $this->actingAs($ownerB)->patch(route('leave-types.status', $typeA), ['is_active' => false])->assertNotFound();
-
-        $this->assertDatabaseHas('leave_types', ['id' => $typeA->id, 'name' => 'Milik A', 'is_active' => true]);
-    }
-
-    public function test_index_lists_only_own_company_with_usage_counts(): void
-    {
-        $companyA = $this->createCompany('PT A');
-        $companyB = $this->createCompany('PT B');
-        $ownerA = $this->createOwner($companyA, 'owner@a.test');
-        $izin = $this->makeLeaveType($companyA, 'Izin', 'izin', 3.0);
-        $this->makeLeaveType($companyA, 'Cuti Lama', 'cuti', null, active: false);
-        $this->makeLeaveType($companyB, 'Milik B');
-        $employee = $this->insertEmployee($companyA, $ownerA, 'K001', active: true);
-        $this->insertLeave($companyA, $employee, $izin->id, '2030-04-29', '2030-04-30', 'menunggu', $ownerA->id);
-
-        $this->actingAs($ownerA)->get(route('leave-types.index'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('leave-types/index', false)
-                ->has('leaveTypes', 2)
-                ->where('leaveTypes.0.name', 'Izin') // yang aktif lebih dulu
-                ->where('leaveTypes.0.monthly_quota_days', 3)
-                ->where('leaveTypes.0.requests_count', 1)
-                ->where('leaveTypes.0.category_label', 'Izin')
-                ->where('leaveTypes.1.is_active', false)
-                ->missing('leaveTypes.0.company_id')
-                ->has('categories', 3));
+        $this->assertDatabaseHas('leave_types', ['id' => $type->id, 'name' => 'Cuti Tahunan']);
+        $this->assertSame(12, (int) DB::table('companies')->where('id', $this->company->id)->value('annual_leave_days'));
     }
 }

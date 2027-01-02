@@ -3,11 +3,13 @@
 namespace App\Actions\LeaveRequests;
 
 use App\Enums\AuditAction;
+use App\Enums\LeaveEventAction;
 use App\Enums\LeaveRequestStatus;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Leave\LeaveAttendanceMarker;
+use App\Services\Leave\LeaveEvents;
 use App\Support\CompanyTime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -17,39 +19,32 @@ final class CancelLeaveRequest
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly LeaveAttendanceMarker $marker,
+        private readonly LeaveEvents $events,
     ) {}
 
     /**
-     * Membatalkan pengajuan yang menunggu atau sudah disetujui. Penanda hari izin dibersihkan.
-     * Pembatalan izin pada periode gaji yang sudah final ditolak setelah modul penggajian ada.
+     * Membatalkan pengajuan yang sudah disetujui. Hari izin yang belum tiba dihapus dari kehadiran;
+     * hari yang sudah lewat menjadi alpa. Alasan wajib.
+     *
+     * @throws ValidationException
      */
-    public function execute(User $actor, LeaveRequest $leaveRequest, string $reason): LeaveRequest
+    public function execute(User $actor, LeaveRequest $leave, string $reason): LeaveRequest
     {
-        return DB::transaction(function () use ($actor, $leaveRequest, $reason) {
-            $leave = LeaveRequest::query()->whereKey($leaveRequest->id)->lockForUpdate()->firstOrFail();
+        return DB::transaction(function () use ($actor, $leave, $reason) {
+            $locked = LeaveRequest::query()->whereKey($leave->id)->lockForUpdate()->firstOrFail();
 
-            if (! $leave->status->isActive()) {
-                throw ValidationException::withMessages(['leave_request' => 'Pengajuan yang sudah ditolak atau dibatalkan tidak bisa dibatalkan.']);
+            if ($locked->status !== LeaveRequestStatus::APPROVED) {
+                throw ValidationException::withMessages(['leave_request' => 'Hanya pengajuan yang sudah disetujui yang bisa dibatalkan.']);
             }
 
-            $old = $leave->status;
+            $this->marker->clear($locked, CompanyTime::today($actor->company->timezone));
 
-            if ($old === LeaveRequestStatus::APPROVED) {
-                $this->marker->clear($leave, CompanyTime::today($actor->company->timezone));
-            }
+            $locked->forceFill(['status' => LeaveRequestStatus::CANCELLED, 'decision_note' => trim($reason)])->save();
 
-            $leave->forceFill(['status' => LeaveRequestStatus::CANCELLED])->save();
+            $this->events->record($locked, $actor, LeaveEventAction::CANCELLED, $reason);
+            $this->audit->record($actor, AuditAction::CANCEL, $locked, ['status' => LeaveRequestStatus::APPROVED->value], ['status' => LeaveRequestStatus::CANCELLED->value], trim($reason));
 
-            $this->audit->record(
-                $actor,
-                AuditAction::CANCEL,
-                $leave,
-                ['status' => $old->value],
-                ['status' => LeaveRequestStatus::CANCELLED->value],
-                trim($reason),
-            );
-
-            return $leave;
+            return $locked;
         });
     }
 }

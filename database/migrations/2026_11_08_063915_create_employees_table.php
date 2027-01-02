@@ -55,6 +55,7 @@ return new class extends Migration
             $table->string('bank_name', 100)->nullable();
             $table->text('bank_account_number')->nullable(); // terenkripsi
             $table->string('bank_account_holder', 150)->nullable();
+            $table->smallInteger('annual_leave_days')->nullable(); // kosong = mengikuti bawaan perusahaan
             $table->timestampTz('created_at')->useCurrent();
             $table->timestampTz('updated_at')->useCurrent();
             $table->unique(['company_id', 'employee_code']);
@@ -84,6 +85,7 @@ return new class extends Migration
         DB::statement("ALTER TABLE employees ADD CONSTRAINT employees_marital_chk CHECK (marital_status IN ('belum_menikah', 'menikah', 'janda', 'duda'))");
         DB::statement("ALTER TABLE employees ADD CONSTRAINT employees_education_chk CHECK (last_education IN ('sd', 'smp', 'sma', 'd1', 'd2', 'd3', 'd4', 's1', 's2', 's3'))");
         DB::statement("ALTER TABLE employees ADD CONSTRAINT employees_gpa_chk CHECK (gpa BETWEEN 0 AND 100)");
+        DB::statement('ALTER TABLE employees ADD CONSTRAINT employees_annual_leave_chk CHECK (annual_leave_days IS NULL OR annual_leave_days BETWEEN 0 AND 365)');
         DB::statement("ALTER TABLE employees ADD CONSTRAINT employees_years_chk CHECK ((entry_year IS NULL OR entry_year BETWEEN 1950 AND 2100) AND (graduation_year IS NULL OR graduation_year BETWEEN 1950 AND 2100) AND (entry_year IS NULL OR graduation_year IS NULL OR graduation_year >= entry_year))");
     }
 

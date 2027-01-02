@@ -135,6 +135,9 @@ class AttendanceViewsTest extends TestCase
 
         $d = $rows['K004'];
         $this->assertSame('izin', $d['status']);
+        $this->assertSame('Cuti Tahunan', $d['status_label']);                                  // jenis absensi, bukan "Izin"
+        $this->assertSame(['cuti', 'Cuti Tahunan', self::DATE, self::DATE, null], [$d['leave']['kind'], $d['leave']['absence_label'], $d['leave']['start_date'], $d['leave']['end_date'], $d['leave']['reason']]);
+        $this->assertNull($rows['K001']['leave']);
         $this->assertSame([false, false, false], [$d['can_edit'], $d['can_delete'], $d['can_add']]);
 
         $this->assertSame('pulang_cepat', $rows['K007']['status']);
@@ -240,6 +243,7 @@ class AttendanceViewsTest extends TestCase
         $this->assertSame(['tidak_hadir', 'tidak_hadir', 'tidak_hadir', 'tidak_hadir', 'tidak_hadir', 'tidak_hadir', 'libur'], $keys('K002'));
         $this->assertSame(['lengkap', 'libur', 'libur', 'libur', 'libur', 'libur', 'libur'], $keys('K003'));
         $this->assertSame('08:00', $rows['K001']['cells'][0]['in']);
+        $this->assertSame('Cuti Tahunan', $rows['K001']['cells'][3]['status_label']);             // Kamis 8 Januari: hari cuti
         $this->assertSame('17:00', $rows['K001']['cells'][0]['out']);
         $this->assertSame('shift', $rows['K003']['schedule_type']);
 
@@ -286,6 +290,7 @@ class AttendanceViewsTest extends TestCase
         $this->assertSame(20, $day(6)['late_minutes']);
         $this->assertSame('alpa', $day(7)['status']);
         $this->assertSame('izin', $day(8)['status']);
+        $this->assertSame('Cuti Tahunan', $day(8)['status_label']);
         $this->assertSame('pulang_cepat', $day(9)['status']);
         $this->assertSame('Pulang Cepat', $day(9)['status_label']);
 
@@ -303,5 +308,31 @@ class AttendanceViewsTest extends TestCase
         $now = now('Asia/Jakarta');
         $fallback = $this->actingAs($this->owner)->getJson(route('attendance.card', $k1).'?month=13&year=abc')->json();
         $this->assertSame([$now->year, $now->month], [$fallback['month']['year'], $fallback['month']['month']]);
+    }
+
+    public function test_a_leave_day_shows_the_absence_type_period_and_note_instead_of_the_generic_label(): void
+    {
+        $k1 = $this->employee('K001');
+        $k2 = $this->employee('K002');
+
+        $sick = $this->insertLeave($this->company, $k1, 0, '2026-01-05', '2026-01-07', 'disetujui', $this->owner->id, 'izin', 'Sakit');
+        DB::table('leave_requests')->where('id', $sick)->update(['reason' => 'coba']);
+        $this->markLeaveDays($this->company, $sick, $k1, ['2026-01-06']);
+
+        $annual = $this->insertLeave($this->company, $k2, $this->makeLeaveType($this->company, 'Contoh cuti', 5)->id, '2026-01-06', '2026-01-08', 'disetujui');
+        $this->markLeaveDays($this->company, $annual, $k2, ['2026-01-06']);
+
+        $rows = collect($this->props('attendance.index', ['date' => '2026-01-06'])['rows']['data'])->keyBy('employee.employee_code');
+
+        $this->assertSame('izin', $rows['K001']['status']);
+        $this->assertSame('Sakit', $rows['K001']['status_label']);
+        $this->assertSame(['izin', 'Izin', 'Sakit', '2026-01-05', '2026-01-07', 'coba'], [
+            $rows['K001']['leave']['kind'], $rows['K001']['leave']['kind_label'], $rows['K001']['leave']['absence_label'],
+            $rows['K001']['leave']['start_date'], $rows['K001']['leave']['end_date'], $rows['K001']['leave']['reason'],
+        ]);
+
+        $this->assertSame('Contoh cuti', $rows['K002']['status_label']);
+        $this->assertSame(['cuti', '2026-01-06', '2026-01-08'], [$rows['K002']['leave']['kind'], $rows['K002']['leave']['start_date'], $rows['K002']['leave']['end_date']]);
+        $this->assertNull($rows['K002']['leave']['reason']);
     }
 }

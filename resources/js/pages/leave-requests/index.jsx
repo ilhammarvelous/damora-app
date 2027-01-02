@@ -1,181 +1,163 @@
-import { Head, Link } from '@inertiajs/react';
-import { useState } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
 import { PageHeader } from '@/components/shared/page-header';
 import { SimplePagination } from '@/components/shared/simple-pagination';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { LeaveCancelDialog } from '@/features/leave-requests/leave-cancel-dialog';
-import { LeaveDecisionDialog } from '@/features/leave-requests/leave-decision-dialog';
-import { LeaveRequestDetailDialog } from '@/features/leave-requests/leave-request-detail-dialog';
-import { LeaveRequestFormDialog } from '@/features/leave-requests/leave-request-form-dialog';
-import { LeaveRequestTable } from '@/features/leave-requests/leave-request-table';
-import { leaveRoutes } from '@/features/leave-requests/routes';
-import { useTableFilters } from '@/hooks/use-table-filters';
+import { EMPTY_MESSAGES, nextDir, PER_PAGE_OPTIONS, TABS } from '@/features/leave/constants';
+import { LeaveDecisionDialog } from '@/features/leave/leave-decision-dialog';
+import { LeaveDeleteDialog } from '@/features/leave/leave-delete-dialog';
+import { LeaveDetailDialog } from '@/features/leave/leave-detail-dialog';
+import { LeaveFormDialog } from '@/features/leave/leave-form-dialog';
+import { LeaveTable } from '@/features/leave/leave-table';
+import { leaveRoutes } from '@/features/leave/routes';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import AppLayout from '@/layouts/app-layout';
-import { AlertIcon, PlusIcon } from '@/lib/icons';
+import { ClipboardListIcon, PlusIcon, SettingsIcon } from '@/lib/icons';
+import { clean } from '@/lib/query';
 
-export default function LeaveRequestsIndex({ leaveRequests, filters, employeeOptions, typeOptions, pendingCount, defaults }) {
-    const list = leaveRequests.data;
+export default function LeaveIndex({ records, filters, counts, options, defaults }) {
+    const list = records.data;
+    const meta = records.meta;
 
-    const [values, setFilter] = useTableFilters(leaveRoutes.index, {
-        search: filters.search ?? '',
-        status: filters.status ?? 'semua',
-        type: filters.type ?? 'semua',
-    });
-
-    const [formOpen, setFormOpen] = useState(false);
+    const [search, setSearch] = useState(filters.search);
+    const [form, setForm] = useState({ open: false, kind: 'cuti', leave: null });
     const [detailId, setDetailId] = useState(null);
-    const [decision, setDecision] = useState({ id: null, mode: 'approve' });
-    const [cancelId, setCancelId] = useState(null);
+    const [decision, setDecision] = useState(null); // { mode, leave }
+    const [deleteId, setDeleteId] = useState(null);
+    const debounced = useDebouncedValue(search, 400);
 
-    // Dialog membaca data terbaru dari halaman, jadi ikut segar setelah ada perubahan
-    const detail = list.find((leave) => leave.id === detailId) ?? null;
-    const decisionTarget = list.find((leave) => leave.id === decision.id) ?? null;
-    const cancelTarget = list.find((leave) => leave.id === cancelId) ?? null;
+    const deleteTarget = list.find((leave) => leave.id === deleteId) ?? null;
 
-    const hasFilter = values.search !== '' || values.status !== 'semua' || values.type !== 'semua';
-    const emptyMessage = hasFilter
-        ? 'Tidak ada pengajuan yang cocok dengan pencarian.'
-        : 'Belum ada pengajuan izin. Klik "Catat Izin" untuk memulai.';
+    const visit = (params) =>
+        router.get(
+            leaveRoutes.index,
+            clean({ tab: filters.tab, search: filters.search, sort: filters.sort, dir: filters.dir, per_page: filters.per_page, ...params }),
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
 
-    // Dialog detail ditutup dulu sebelum dialog lain dibuka, supaya tidak saling menumpuk
-    const openDecision = (leave, mode) => {
-        setDetailId(null);
-        setDecision({ id: leave.id, mode });
-    };
+    useEffect(() => {
+        if (debounced.trim() !== filters.search) visit({ search: debounced.trim(), page: '' });
+    }, [debounced]);
 
-    const openCancel = (leave) => {
-        setDetailId(null);
-        setCancelId(leave.id);
-    };
+    const onSort = (key) => visit({ sort: key, dir: nextDir(filters.sort, key, filters.dir), page: '' });
+    const emptyMessage = filters.search !== '' ? 'Tidak ada pengajuan yang cocok dengan pencarian.' : EMPTY_MESSAGES[filters.tab];
 
     return (
         <>
-            <Head title="Pengajuan Izin" />
+            <Head title="Izin & Cuti" />
 
-            <PageHeader
-                title="Pengajuan Izin"
-                description="Izin, sakit, dan cuti karyawan. Hari yang disetujui ditandai sebagai izin pada absensi sehingga tidak dianggap alpa."
-                actions={
-                    <Button onClick={() => setFormOpen(true)}>
-                        <PlusIcon />
-                        Catat Izin
-                    </Button>
-                }
-            />
+            <PageHeader title="Izin & Cuti" description="Pengajuan cuti dan izin karyawan. Yang disetujui langsung tercatat di kehadiran." />
 
-            {pendingCount > 0 && values.status !== 'menunggu' && (
-                <Alert>
-                    <AlertIcon />
-                    <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span>{pendingCount} pengajuan menunggu keputusan.</span>
-                        <Button type="button" variant="link" className="h-auto p-0" onClick={() => setFilter('status', 'menunggu')}>
-                            Tampilkan
-                        </Button>
-                    </AlertDescription>
-                </Alert>
-            )}
-
-            {typeOptions.length === 0 && (
-                <Alert variant="destructive">
-                    <AlertIcon />
-                    <AlertDescription>
-                        Belum ada jenis izin aktif, sehingga izin belum bisa dicatat.{' '}
-                        <Link href="/jenis-izin" className="font-medium underline">
-                            Buat di menu Jenis Izin
-                        </Link>
-                        .
-                    </AlertDescription>
-                </Alert>
-            )}
-
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <Input
-                        value={values.search}
-                        onChange={(e) => setFilter('search', e.target.value)}
-                        placeholder="Cari karyawan, kode, atau jenis izin..."
-                        className="sm:w-80"
-                        aria-label="Cari pengajuan izin"
-                    />
-                    <Select value={values.type} onValueChange={(value) => setFilter('type', value)}>
-                        <SelectTrigger className="sm:w-48" aria-label="Filter jenis izin">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="semua">Semua jenis</SelectItem>
-                            {typeOptions.map((type) => (
-                                <SelectItem key={type.id} value={String(type.id)}>
-                                    {type.name}
-                                </SelectItem>
+            <Card className="gap-0 overflow-hidden py-0">
+                <CardHeader className="gap-3 border-b py-3">
+                    <Tabs value={filters.tab} onValueChange={(tab) => visit({ tab, page: '' })} className="overflow-x-auto">
+                        <TabsList className="h-9">
+                            {TABS.map((tab) => (
+                                <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5 px-3 text-xs">
+                                    <tab.icon className="size-3.5" />
+                                    {tab.label}
+                                    <Badge variant={tab.value === 'menunggu' && counts.menunggu > 0 ? 'destructive' : 'secondary'} className="px-1.5 py-0 text-[10px]">
+                                        {counts[tab.value]}
+                                    </Badge>
+                                </TabsTrigger>
                             ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-
-                <div className="overflow-x-auto">
-                    <Tabs value={values.status} onValueChange={(value) => setFilter('status', value)}>
-                        <TabsList>
-                            <TabsTrigger value="semua">Semua</TabsTrigger>
-                            <TabsTrigger value="menunggu" className="gap-1.5">
-                                Menunggu
-                                {pendingCount > 0 && <Badge variant="secondary">{pendingCount}</Badge>}
-                            </TabsTrigger>
-                            <TabsTrigger value="disetujui">Disetujui</TabsTrigger>
-                            <TabsTrigger value="ditolak">Ditolak</TabsTrigger>
-                            <TabsTrigger value="dibatalkan">Dibatalkan</TabsTrigger>
                         </TabsList>
                     </Tabs>
-                </div>
-            </div>
 
-            <LeaveRequestTable
-                leaveRequests={list}
-                emptyMessage={emptyMessage}
-                onDetail={(leave) => setDetailId(leave.id)}
-                onApprove={(leave) => openDecision(leave, 'approve')}
-                onReject={(leave) => openDecision(leave, 'reject')}
-                onCancel={openCancel}
-            />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-2">
+                            <Button size="sm" className="h-8 bg-blue-600 text-xs hover:bg-blue-700" onClick={() => setForm({ open: true, kind: 'cuti', leave: null })}>
+                                <PlusIcon />
+                                Tambah Cuti
+                            </Button>
+                            <Button size="sm" className="h-8 bg-teal-600 text-xs hover:bg-teal-700" onClick={() => setForm({ open: true, kind: 'izin', leave: null })}>
+                                <PlusIcon />
+                                Tambah Izin
+                            </Button>
+                            <Button asChild size="sm" variant="outline" className="h-8 text-xs">
+                                <Link href={leaveRoutes.balance}>
+                                    <ClipboardListIcon />
+                                    Lihat Sisa Cuti
+                                </Link>
+                            </Button>
+                        </div>
+                        <Button asChild size="sm" variant="secondary" className="h-8 text-xs">
+                            <Link href={leaveRoutes.settings}>
+                                <SettingsIcon />
+                                Pengaturan
+                            </Link>
+                        </Button>
+                    </div>
+                </CardHeader>
 
-            <SimplePagination meta={leaveRequests.meta} links={leaveRequests.links} />
+                <CardContent className="p-0">
+                    <div className="flex flex-col gap-2 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-center gap-2 text-sm">
+                            Tampilkan
+                            <Select value={String(filters.per_page)} onValueChange={(value) => visit({ per_page: value, page: '' })}>
+                                <SelectTrigger className="h-8 w-[72px] text-xs" aria-label="Jumlah data per halaman">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {PER_PAGE_OPTIONS.map((n) => (
+                                        <SelectItem key={n} value={String(n)}>
+                                            {n}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            data
+                        </div>
+                        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari karyawan atau jenis absen..." className="h-8 text-xs sm:max-w-xs" aria-label="Cari pengajuan" />
+                    </div>
 
-            <LeaveRequestFormDialog
-                open={formOpen}
-                onOpenChange={setFormOpen}
-                employeeOptions={employeeOptions}
-                typeOptions={typeOptions}
+                    <div className="overflow-x-auto">
+                        <LeaveTable
+                            rows={list}
+                            from={meta.from ?? 1}
+                            sort={filters.sort}
+                            dir={filters.dir}
+                            onSort={onSort}
+                            emptyMessage={emptyMessage}
+                            onDetail={(leave) => setDetailId(leave.id)}
+                            onDecide={(mode, leave) => setDecision({ mode, leave })}
+                            onEdit={(leave) => setForm({ open: true, kind: leave.kind, leave })}
+                            onDelete={(leave) => setDeleteId(leave.id)}
+                        />
+                    </div>
+                </CardContent>
+
+                <CardFooter className="flex-col items-start justify-between gap-2 border-t py-3 sm:flex-row sm:items-center">
+                    <p className="text-xs text-muted-foreground">
+                        Menampilkan {meta.from ?? 0} sampai {meta.to ?? 0} dari {meta.total} data
+                    </p>
+                    <SimplePagination meta={meta} links={records.links} />
+                </CardFooter>
+            </Card>
+
+            <LeaveFormDialog
+                open={form.open}
+                onOpenChange={(open) => setForm((current) => ({ ...current, open }))}
+                kind={form.kind}
+                leave={form.leave}
+                employees={options.employees}
+                leaveTypes={options.leave_types}
                 defaults={defaults}
             />
 
-            <LeaveRequestDetailDialog
-                leave={detail}
-                open={detail !== null}
-                onOpenChange={(open) => !open && setDetailId(null)}
-                onApprove={(leave) => openDecision(leave, 'approve')}
-                onReject={(leave) => openDecision(leave, 'reject')}
-                onCancel={openCancel}
-            />
+            <LeaveDetailDialog leaveId={detailId} open={detailId !== null} onOpenChange={(open) => !open && setDetailId(null)} />
 
-            <LeaveDecisionDialog
-                leave={decisionTarget}
-                mode={decision.mode}
-                open={decisionTarget !== null}
-                onOpenChange={(open) => !open && setDecision((current) => ({ ...current, id: null }))}
-            />
+            <LeaveDecisionDialog target={decision} open={decision !== null} onOpenChange={(open) => !open && setDecision(null)} />
 
-            <LeaveCancelDialog
-                leave={cancelTarget}
-                open={cancelTarget !== null}
-                onOpenChange={(open) => !open && setCancelId(null)}
-            />
+            <LeaveDeleteDialog leave={deleteTarget} open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteId(null)} />
         </>
     );
 }
 
-LeaveRequestsIndex.layout = (page) => <AppLayout title="Pengajuan Izin">{page}</AppLayout>;
+LeaveIndex.layout = (page) => <AppLayout title="Izin & Cuti">{page}</AppLayout>;

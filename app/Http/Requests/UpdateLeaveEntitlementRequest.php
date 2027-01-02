@@ -4,11 +4,11 @@ namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 
-class CancelLeaveRequestRequest extends FormRequest
+class UpdateLeaveEntitlementRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()->can('update', $this->route('leaveRequest'));
+        return $this->user()->can('update', $this->route('employee'));
     }
 
     /**
@@ -16,7 +16,8 @@ class CancelLeaveRequestRequest extends FormRequest
      */
     public function rules(): array
     {
-        return ['reason' => ['required', 'string', 'max:500']];
+        // Kosong berarti mengikuti hak cuti bawaan perusahaan
+        return ['annual_leave_days' => ['nullable', 'integer', 'between:0,365']];
     }
 
     /**
@@ -24,7 +25,7 @@ class CancelLeaveRequestRequest extends FormRequest
      */
     public function attributes(): array
     {
-        return ['reason' => 'alasan pembatalan'];
+        return ['annual_leave_days' => 'hak cuti'];
     }
 
     /**
@@ -33,8 +34,8 @@ class CancelLeaveRequestRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'required' => ':attribute wajib diisi.',
-            'max' => ':attribute maksimal :max karakter.',
+            'integer' => ':attribute harus berupa bilangan bulat.',
+            'between' => ':attribute harus di antara :min dan :max hari.',
         ];
     }
 }

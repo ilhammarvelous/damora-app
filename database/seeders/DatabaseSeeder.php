@@ -27,7 +27,6 @@ class DatabaseSeeder extends Seeder
             UserSeeder::class,
             EmployeeSeeder::class,
             PayrollSettingSeeder::class,
-            LeaveTypeSeeder::class,
         ]);
     }
 }

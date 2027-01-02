@@ -29,83 +29,68 @@ class LeaveSchemaTest extends TestCase
         $this->fail('Basis data seharusnya menolak data ini.');
     }
 
-    public function test_leave_type_rules_are_enforced_by_the_database(): void
+    public function test_leave_request_rules_are_enforced_by_the_database(): void
+    {
+        $company = $this->createCompany('PT A');
+        $owner = $this->createOwner($company);
+        $employee = $this->insertEmployee($company, $owner, 'K001', true);
+        $colleague = $this->insertEmployee($company, $owner, 'K002', true);
+        $type = $this->makeLeaveType($company);
+
+        $row = fn (array $override = []) => array_merge([
+            'company_id' => $company->id, 'employee_id' => $employee, 'kind' => 'cuti', 'leave_type_id' => $type->id,
+            'absence_label' => 'Cuti Tahunan', 'start_date' => '2030-04-29', 'end_date' => '2030-05-03', 'total_days' => 5,
+            'status' => 'menunggu', 'requested_by' => $owner->id,
+        ], $override);
+        $insert = fn (array $override = []) => DB::table('leave_requests')->insert($row($override));
+        $decided = ['decided_by' => $owner->id, 'decided_at' => now()];
+
+        $insert();                                                                                                        // valid
+
+        $this->assertRejected(fn () => $insert(['kind' => 'sakit']));
+        $this->assertRejected(fn () => $insert(['leave_type_id' => null, 'start_date' => '2031-01-06', 'end_date' => '2031-01-07'])); // cuti wajib berjenis
+        $this->assertRejected(fn () => $insert(['kind' => 'izin', 'start_date' => '2031-01-06', 'end_date' => '2031-01-07']));        // izin tidak punya jenis master
+        $this->assertRejected(fn () => $insert(['status' => 'aneh', 'start_date' => '2031-01-06', 'end_date' => '2031-01-07']));
+        $this->assertRejected(fn () => $insert(['start_date' => '2031-01-08', 'end_date' => '2031-01-07']));
+        $this->assertRejected(fn () => $insert(['total_days' => 0, 'start_date' => '2031-01-06', 'end_date' => '2031-01-07']));
+        $this->assertRejected(fn () => $insert(['status' => 'disetujui', 'start_date' => '2031-01-06', 'end_date' => '2031-01-07'])); // keputusan tanpa pemutus
+        $this->assertRejected(fn () => $insert($decided + ['start_date' => '2031-01-06', 'end_date' => '2031-01-07']));                // menunggu tetapi sudah ada pemutus
+
+        $this->assertRejected(fn () => $insert(['start_date' => '2030-05-03', 'end_date' => '2030-05-06']));              // bertumpuk dengan pengajuan aktif
+        $insert(['start_date' => '2030-05-04', 'end_date' => '2030-05-05']);                                                // menempel: boleh
+        $insert($decided + ['status' => 'ditolak', 'start_date' => '2030-04-29', 'end_date' => '2030-05-03']);              // ditolak tidak menghalangi
+        $insert(['status' => 'dibatalkan', 'start_date' => '2030-04-29', 'end_date' => '2030-05-03']);                      // dibatalkan tidak menghalangi
+        $insert(['employee_id' => $colleague]);                                                                             // karyawan lain, tanggal sama
+
+        $this->assertSame(5, DB::table('leave_requests')->count());
+
+        $id = (int) DB::table('leave_requests')->value('id');
+        DB::table('leave_request_events')->insert(['leave_request_id' => $id, 'user_id' => $owner->id, 'action' => 'submit']);
+        $this->assertRejected(fn () => DB::table('leave_request_events')->insert(['leave_request_id' => $id, 'user_id' => $owner->id, 'action' => 'aneh']));
+    }
+
+    public function test_type_and_setting_rules_are_enforced_by_the_database(): void
     {
         $company = $this->createCompany('PT A');
         $other = $this->createCompany('PT B');
-        $insert = fn (array $o, $c = null) => DB::table('leave_types')->insert(array_merge([
-            'company_id' => ($c ?? $company)->id, 'name' => 'Izin', 'category' => 'izin',
-            'counts_toward_quota' => true, 'monthly_quota_days' => 3, 'is_paid' => true, 'requires_attachment' => false, 'is_active' => true,
-        ], $o));
-
-        $insert([]);
-
-        $this->assertRejected(fn () => $insert(['name' => 'IZIN']));                                            // nama kembar tanpa memandang huruf besar kecil
-        $insert(['name' => 'IZIN'], $other);                                                                   // perusahaan lain boleh
-        $this->assertRejected(fn () => $insert(['name' => 'A', 'counts_toward_quota' => true, 'monthly_quota_days' => null]));
-        $this->assertRejected(fn () => $insert(['name' => 'B', 'counts_toward_quota' => false, 'monthly_quota_days' => 2]));
-        $this->assertRejected(fn () => $insert(['name' => 'C', 'monthly_quota_days' => 31.5]));
-        $this->assertRejected(fn () => $insert(['name' => 'D', 'category' => 'libur']));
-        $insert(['name' => 'E', 'counts_toward_quota' => false, 'monthly_quota_days' => null]);
-
-        $this->assertSame(3, DB::table('leave_types')->count());
-    }
-
-    public function test_leave_requests_cannot_overlap_while_active(): void
-    {
-        $company = $this->createCompany('PT A');
         $owner = $this->createOwner($company);
-        $e1 = $this->insertEmployee($company, $owner, 'K001', active: true);
-        $e2 = $this->insertEmployee($company, $owner, 'K002', active: true);
-        $type = $this->makeLeaveType($company);
-        $insert = fn (int $e, string $from, string $to, string $status) => $this->insertLeave($company, $e, $type->id, $from, $to, $status, $owner->id);
+        $employee = $this->insertEmployee($company, $owner, 'K001', true);
 
-        $insert($e1, '2030-05-06', '2030-05-10', 'menunggu');
+        $this->makeLeaveType($company, 'Cuti Lahir', 30);
+        $this->makeLeaveType($other, 'cuti lahir', 30);                                                                    // perusahaan lain boleh sama
+        $this->assertRejected(fn () => $this->makeLeaveType($company, 'CUTI LAHIR', 10));                                    // nama kembar (tanpa membedakan huruf)
+        $this->assertRejected(fn () => $this->makeLeaveType($company, 'Nol Hari', 0));
+        $this->assertRejected(fn () => $this->makeLeaveType($company, 'Terlalu Lama', 366));
 
-        $this->assertRejected(fn () => $insert($e1, '2030-05-10', '2030-05-12', 'disetujui')); // hari terakhir sama
-        $insert($e1, '2030-05-11', '2030-05-12', 'disetujui');                                  // berurutan
-        $insert($e1, '2030-05-06', '2030-05-10', 'dibatalkan');                                 // yang dibatalkan tidak menghalangi
-        $insert($e1, '2030-05-06', '2030-05-10', 'ditolak');                                    // yang ditolak tidak menghalangi
-        $insert($e2, '2030-05-06', '2030-05-10', 'menunggu');                                   // karyawan lain boleh
+        $this->assertRejected(fn () => DB::table('employees')->where('id', $employee)->update(['annual_leave_days' => -1]));
+        $this->assertRejected(fn () => DB::table('employees')->where('id', $employee)->update(['annual_leave_days' => 366]));
+        DB::table('employees')->where('id', $employee)->update(['annual_leave_days' => 0]);
+        DB::table('employees')->where('id', $employee)->update(['annual_leave_days' => null]);
 
-        $this->assertSame(5, DB::table('leave_requests')->count());
-    }
+        $this->assertRejected(fn () => DB::table('companies')->where('id', $company->id)->update(['annual_leave_days' => 366]));
+        $this->assertRejected(fn () => DB::table('companies')->where('id', $company->id)->update(['monthly_izin_quota_days' => 32]));
+        DB::table('companies')->where('id', $company->id)->update(['monthly_izin_quota_days' => null]);
 
-    public function test_decided_request_needs_decider_and_time(): void
-    {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-        $employee = $this->insertEmployee($company, $owner, 'K001', active: true);
-        $type = $this->makeLeaveType($company);
-
-        $this->assertRejected(fn () => DB::table('leave_requests')->insert([
-            'company_id' => $company->id, 'employee_id' => $employee, 'leave_type_id' => $type->id,
-            'start_date' => '2030-05-06', 'end_date' => '2030-05-06', 'total_days' => 1, 'reason' => 'Uji',
-            'status' => 'disetujui', 'requested_by' => $owner->id,
-        ]));
-
-        $this->insertLeave($company, $employee, $type->id, '2030-05-06', '2030-05-06', 'disetujui', $owner->id);
-        $this->assertSame(1, DB::table('leave_requests')->count());
-    }
-
-    public function test_attendance_day_leave_status_and_request_go_together(): void
-    {
-        $company = $this->createCompany('PT A');
-        $owner = $this->createOwner($company);
-        $employee = $this->insertEmployee($company, $owner, 'K001', active: true);
-        $type = $this->makeLeaveType($company);
-        $leave = $this->insertLeave($company, $employee, $type->id, '2030-05-06', '2030-05-06', 'disetujui', $owner->id);
-        $insert = fn (string $date, string $status, ?int $leaveId) => DB::table('attendance_days')->insert([
-            'company_id' => $company->id, 'employee_id' => $employee, 'work_date' => $date,
-            'status' => $status, 'leave_request_id' => $leaveId, 'late_minutes' => 0,
-        ]);
-
-        $this->assertRejected(fn () => $insert('2030-05-06', 'izin', null));         // izin tanpa pengajuan
-        $this->assertRejected(fn () => $insert('2030-05-06', 'tepat_waktu', $leave)); // pengajuan pada hari bukan izin
-
-        $insert('2030-05-06', 'izin', $leave);
-        $insert('2030-05-07', 'tepat_waktu', null);
-
-        $this->assertSame(2, DB::table('attendance_days')->count());
+        $this->assertSame(12, (int) DB::table('companies')->where('id', $other->id)->value('annual_leave_days'));
     }
 }

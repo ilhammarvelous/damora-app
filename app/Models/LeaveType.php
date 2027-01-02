@@ -2,16 +2,14 @@
 
 namespace App\Models;
 
-use App\Enums\LeaveCategory;
+use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use App\Models\Concerns\BelongsToCompany;
 
-#[Fillable(['name', 'category', 'counts_toward_quota', 'monthly_quota_days', 'is_paid', 'requires_attachment'])]
-
+// company_id diisi lewat Action, tidak dari input
+#[Fillable(['name', 'days'])]
 class LeaveType extends Model
 {
     use BelongsToCompany;
@@ -21,33 +19,24 @@ class LeaveType extends Model
      */
     protected function casts(): array
     {
-        return [
-            'category' => LeaveCategory::class,
-            'counts_toward_quota' => 'boolean',
-            'monthly_quota_days' => 'decimal:1',
-            'is_paid' => 'boolean',
-            'requires_attachment' => 'boolean',
-            'is_active' => 'boolean',
-        ];
-    }
-
-    public function scopeActive(Builder $query): Builder
-    {
-        return $query->where('is_active', true);
+        return ['days' => 'integer'];
     }
 
     /** @return array<string, mixed> */
     public function auditSnapshot(): array
     {
-        return [
-            'name' => $this->name,
-            'category' => $this->category->value,
-            'counts_toward_quota' => $this->counts_toward_quota,
-            'monthly_quota_days' => $this->monthly_quota_days === null ? null : (float) $this->monthly_quota_days,
-            'is_paid' => $this->is_paid,
-            'requires_attachment' => $this->requires_attachment,
-            'is_active' => $this->is_active,
-        ];
+        return ['name' => $this->name, 'days' => $this->days];
+    }
+
+    public function deleteBlockedReason(): ?string
+    {
+        $count = array_key_exists('leave_requests_count', $this->attributes)
+            ? (int) $this->attributes['leave_requests_count']
+            : $this->leaveRequests()->count();
+
+        return $count > 0
+            ? "Jenis cuti sudah dipakai {$count} pengajuan sehingga riwayatnya harus tetap ada."
+            : null;
     }
 
     public function company(): BelongsTo { return $this->belongsTo(Company::class); }

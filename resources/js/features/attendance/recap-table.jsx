@@ -16,8 +16,11 @@ function RecapCell({ cell }) {
         return <div className="grid min-h-10 place-items-center text-muted-foreground">-</div>;
     }
 
-    const times = cell.in ? `${cell.in}${cell.out ? `-${cell.out}` : ''}` : '';
-    const tip = `${formatDate(cell.date)}: ${style.label}${cell.in ? ` • masuk ${cell.in}${cell.out ? `, pulang ${cell.out}` : ', belum pulang'}` : ''}`;
+    const label = cell.key === 'izin' && cell.status_label ? `${style.label}: ${cell.status_label}` : style.label;
+    const tip = `${formatDate(cell.date)}: ${label}${cell.in ? ` • masuk ${cell.in}${cell.out ? `, pulang ${cell.out}` : ', belum pulang'}` : ''}`;
+
+    // const times = cell.in ? `${cell.in}${cell.out ? `-${cell.out}` : ''}` : '';
+    // const tip = `${formatDate(cell.date)}: ${style.label}${cell.in ? ` • masuk ${cell.in}${cell.out ? `, pulang ${cell.out}` : ', belum pulang'}` : ''}`;
 
     return (
         <div className="grid min-h-10 place-content-center justify-items-center gap-0.5" title={tip} role="img" aria-label={tip}>
